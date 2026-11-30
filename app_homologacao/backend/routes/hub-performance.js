@@ -16,6 +16,7 @@ const express = require('express');
 
 const { decodificarAccessToken, lerAccessTokenDoRequest } = require('../lib/hub-access-token');
 const { hubPostgrestRequest } = require('../lib/hub-postgrest');
+const { buscarEmLotes } = require('../lib/hub-postgrest-lotes');
 const { obterPermissoesEfetivas, obterPermissoesEfetivasPorEntidade } = require('../lib/hub-rbac-cache');
 const { requirePermission } = require('../middleware/hub-require-permission');
 const { requireModuloAtivo } = require('../middleware/hub-require-modulo');
@@ -522,9 +523,12 @@ function montarParamsRpc(entidadeAtiva, f) {
 async function resolverNomesEntregadores(grupos, entidadeAtiva, claims) {
   const ids = [...new Set((grupos || []).map((g) => g.chave))];
   if (ids.length === 0) return new Map();
-  const linhas = await hubPostgrestRequest(
-    `Entregador?id=in.(${ids.join(',')})&id_empresa=eq.${entidadeAtiva}&select=id,nome`,
-    'GET', null, claims
+  // Em lotes: `in.()` com todos os entregadores do período estoura o header de
+  // resposta (ver buscarAreasPorEntregador em hub-motoristas.js).
+  const linhas = await buscarEmLotes(
+    `Entregador?id_empresa=eq.${entidadeAtiva}&select=id,nome`,
+    ids,
+    { campoId: 'id', tamanhoLote: 500, fetcher: (url) => hubPostgrestRequest(url, 'GET', null, claims) }
   );
   const mapa = new Map();
   for (const row of linhas || []) {

@@ -38,6 +38,7 @@ const rateLimit = require('express-rate-limit');
 
 const { decodificarAccessToken, lerAccessTokenDoRequest } = require('../lib/hub-access-token');
 const { hubPostgrestRequest } = require('../lib/hub-postgrest');
+const { buscarEmLotes } = require('../lib/hub-postgrest-lotes');
 const { obterPermissoesEfetivas, obterPermissoesEfetivasPorEntidade } = require('../lib/hub-rbac-cache');
 const { requirePermission } = require('../middleware/hub-require-permission');
 const { parseOrdenacao } = require('../lib/hub-ordenacao');
@@ -177,10 +178,13 @@ async function resolverContextoEntidade(req, res, permissao) {
  */
 async function buscarAreasPorEntregador(entregadorIds, claims) {
   if (!entregadorIds || entregadorIds.length === 0) return new Map();
-  const linhas = await hubPostgrestRequest(
-    `hub_areas_por_entregador?entregador_id=in.(${entregadorIds.join(',')})`
-    + '&select=entregador_id,subpraca,data_mais_recente',
-    'GET', null, claims
+  // Em lotes: o PostgREST ecoa a query no header `Content-Location` da resposta
+  // e o fetch do Node recusa header > 16 KB (UND_ERR_HEADERS_OVERFLOW). Com
+  // todos os ids da empresa numa URL só, a lista quebrou em 2026-11-30 aos 2.209.
+  const linhas = await buscarEmLotes(
+    'hub_areas_por_entregador?select=entregador_id,subpraca,data_mais_recente',
+    entregadorIds,
+    { campoId: 'entregador_id', tamanhoLote: 500, fetcher: (url) => hubPostgrestRequest(url, 'GET', null, claims) }
   );
   return agruparAreasPorEntregador(linhas || []);
 }
@@ -293,7 +297,7 @@ router.get('/', requirePermission('motoristas.listar'), async (req, res) => {
 
     return res.status(200).json({ items, total, page, pageSize });
   } catch (e) {
-    console.error('[hub-motoristas] erro em GET /motoristas:', e.message);
+    console.error('[hub-motoristas] erro em GET /motoristas:', e.message, e.cause && (e.cause.code || e.cause.message));
     return res.status(500).json({ erro: 'ERRO_SERVIDOR' });
   }
 });
