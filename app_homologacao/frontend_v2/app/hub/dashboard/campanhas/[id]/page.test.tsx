@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CampanhaDetalhePage from './page';
 import { parseCampanhaDetalhe, parseRanking } from '@/lib/hub/campanhas-dto';
 import { toast } from 'sonner';
+import { escolherNoSelect } from '@/lib/test-helpers/select';
 
 // Router estável: um objeto novo a cada render refaria o `carregar` e desfaria a troca otimista.
 const router = { push: vi.fn(), replace: vi.fn() };
@@ -21,6 +22,9 @@ const mockCampanha = vi.fn();
 const mockRanking = vi.fn();
 const mockVis = vi.fn();
 const mockData = vi.fn();
+const mockDesc = vi.fn();
+const mockReat = vi.fn();
+const mockOpcoes = vi.fn();
 vi.mock('@/lib/hub/campanhas-api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/hub/campanhas-api')>('@/lib/hub/campanhas-api');
   return {
@@ -31,6 +35,9 @@ vi.mock('@/lib/hub/campanhas-api', async () => {
     baixarRankingCsv: vi.fn(),
     atualizarVisibilidadeCampanha: (...a: unknown[]) => mockVis(...a),
     alterarDataPremio: (...a: unknown[]) => mockData(...a),
+    desconsiderarTurno: (...a: unknown[]) => mockDesc(...a),
+    reativarTurno: (...a: unknown[]) => mockReat(...a),
+    obterOpcoes: (...a: unknown[]) => mockOpcoes(...a),
   };
 });
 
@@ -77,6 +84,9 @@ beforeEach(() => {
   mockRanking.mockReset();
   mockVis.mockReset();
   mockData.mockReset();
+  mockDesc.mockReset();
+  mockReat.mockReset();
+  mockOpcoes.mockReset();
   mockRanking.mockImplementation((_id: number, situacao: keyof typeof RANKING) =>
     Promise.resolve(
       parseRanking({ itens: RANKING[situacao] ?? [], contagem: EXTRATO.contagem, pagina: 1, porPagina: 50 })
@@ -222,5 +232,83 @@ describe('detalhe — 0133: descarte, data do prêmio e categorias da nota', () 
     mockCampanha.mockResolvedValue(parseCampanhaDetalhe({ ...NOTA, situacao: 'encerrada', premiosPendentes: 2 }));
     render(<CampanhaDetalhePage />);
     expect(await screen.findByRole('button', { name: 'Alterar data' })).toBeInTheDocument();
+  });
+});
+
+describe('detalhe — 0134: turnos desconsiderados', () => {
+  const NOTA = {
+    ...BASE, tipo: 'nota', pesos: { aceitacao: 50, conclusao: 50, tempo: 0, pedidos: 0 },
+    cortes: { aceitacao: null, conclusao: null, tempo: null, pedidos: null },
+    contagem: { classificado: 0, abaixoCorte: 0, semMinimo: 0, semModal: 0 }, notaCorteTop10: null,
+    descarteTurnoMin: 5, dataPremio: null, categorias: null, turnos: ['ALMOCO', 'JANTAR'],
+  };
+  const TURNO = { id: 3, data: '2099-11-20', periodo: 'JANTAR', motivo: 'Chuva forte', criadoPor: 'Ana R.', criadoEm: '2099-11-20T10:00:00Z' };
+
+  it('vazio mostra "Nenhum"; com item lista dia, turno, motivo e autor', async () => {
+    mockCampanha.mockResolvedValue(parseCampanhaDetalhe(NOTA));
+    mockRanking.mockResolvedValue(parseRanking({ itens: [], contagem: {}, pagina: 1, porPagina: 50 }));
+    const { unmount } = render(<CampanhaDetalhePage />);
+    expect(await screen.findByText('Turnos desconsiderados')).toBeInTheDocument();
+    expect(screen.getByText('Nenhum')).toBeInTheDocument();
+    unmount();
+    mockCampanha.mockResolvedValue(parseCampanhaDetalhe({ ...NOTA, turnosDesconsiderados: [TURNO] }));
+    render(<CampanhaDetalhePage />);
+    expect(await screen.findByText(/20\/11 · JANTAR — Chuva forte/)).toBeInTheDocument();
+    expect(screen.getByText('por Ana R.')).toBeInTheDocument();
+  });
+
+  it('Reativar pede confirmação e chama a API com o id do turno', async () => {
+    mockCampanha.mockResolvedValue(parseCampanhaDetalhe({ ...NOTA, turnosDesconsiderados: [TURNO] }));
+    mockRanking.mockResolvedValue(parseRanking({ itens: [], contagem: {}, pagina: 1, porPagina: 50 }));
+    mockReat.mockResolvedValue(undefined);
+    render(<CampanhaDetalhePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reativar' }));
+    expect(mockReat).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockRanking).toHaveBeenCalled());
+    const buscas = mockRanking.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar reativação' }));
+    await waitFor(() => expect(mockReat).toHaveBeenCalledWith(9, 3));
+    // a tabela do ranking é rebuscada (E2E 30/11: ficava com os números velhos até recarregar a página)
+    await waitFor(() => expect(mockRanking.mock.calls.length).toBeGreaterThan(buscas));
+  });
+
+  it('Desconsiderar turno: abre o diálogo com os turnos da campanha e envia dia, turno e motivo', async () => {
+    mockCampanha.mockResolvedValue(parseCampanhaDetalhe(NOTA));
+    mockRanking.mockResolvedValue(parseRanking({ itens: [], contagem: {}, pagina: 1, porPagina: 50 }));
+    mockDesc.mockResolvedValue({});
+    render(<CampanhaDetalhePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Desconsiderar turno' }));
+    fireEvent.change(await screen.findByLabelText('Dia'), { target: { value: '2099-11-20' } });
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: 'Chuva forte' } });
+    await escolherNoSelect('Turno', 'JANTAR');
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Desconsiderar turno' }).at(-1)).toBeEnabled());
+    const buscas = mockRanking.mock.calls.length;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Desconsiderar turno' }).at(-1)!);
+    await waitFor(() => expect(mockDesc).toHaveBeenCalledWith(9, { data: '2099-11-20', periodo: 'JANTAR', motivo: 'Chuva forte' }));
+    await waitFor(() => expect(mockRanking.mock.calls.length).toBeGreaterThan(buscas));
+    expect(mockOpcoes).not.toHaveBeenCalled();
+  });
+
+  it('campanha para todos os turnos: busca as opções ao abrir', async () => {
+    mockCampanha.mockResolvedValue(parseCampanhaDetalhe({ ...NOTA, turnos: null }));
+    mockRanking.mockResolvedValue(parseRanking({ itens: [], contagem: {}, pagina: 1, porPagina: 50 }));
+    mockOpcoes.mockResolvedValue({ pracas: [], turnos: ['MANHA'], modais: [], coberturaPedidos: null, alcance: { rodaram: 0, semModal: 0 } });
+    render(<CampanhaDetalhePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Desconsiderar turno' }));
+    await waitFor(() => expect(mockOpcoes).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Turno' }));
+    expect(await screen.findByRole('option', { name: 'MANHA' })).toBeInTheDocument();
+  });
+
+  it('sem botões em campanha cancelada ou encerrada', async () => {
+    for (const situacao of ['cancelada', 'encerrada']) {
+      mockCampanha.mockResolvedValue(parseCampanhaDetalhe({ ...NOTA, situacao, turnosDesconsiderados: [TURNO] }));
+      mockRanking.mockResolvedValue(parseRanking({ itens: [], contagem: {}, pagina: 1, porPagina: 50 }));
+      const { unmount } = render(<CampanhaDetalhePage />);
+      await screen.findByText(/JANTAR — Chuva forte/);
+      expect(screen.queryByRole('button', { name: 'Desconsiderar turno' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reativar' })).not.toBeInTheDocument();
+      unmount();
+    }
   });
 });

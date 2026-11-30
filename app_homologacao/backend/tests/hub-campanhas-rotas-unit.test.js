@@ -259,6 +259,72 @@ describe('criar / editar / transições', () => {
     });
   });
 
+  describe('turnos desconsiderados (0134)', () => {
+    const URL_ = '/api/v1/hub/campanhas/5/turnos-desconsiderados';
+    const corpo = { data: '2026-11-20', periodo: 'jantar', motivo: 'Chuva forte' };
+    const turno = { id: 3, data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte', criado_por: 7, criado_em: '2026-11-20T10:00:00Z' };
+    test('403 sem campanhas.gerir (POST e DELETE): nenhuma RPC, nenhuma auditoria', async () => {
+      permissoes = new Set(['campanhas.consultar']);
+      assert.equal((await req('POST', URL_, { json: corpo })).status, 403);
+      assert.equal((await req('DELETE', `${URL_}/3`)).status, 403);
+      assert.equal(chamadas.length, 0);
+      assert.equal(auditorias.length, 0);
+    });
+    test('422 de forma: não chama a RPC nem audita', async () => {
+      for (const [chave, v, campo] of [['data', '2026-13-01', 'data'], ['periodo', '', 'periodo'], ['motivo', 'ab', 'motivoTurno']]) {
+        const r = await req('POST', URL_, { json: { ...corpo, [chave]: v } });
+        assert.deepEqual([r.status, r.body], [422, { erro: 'VALIDACAO', campo }]);
+      }
+      assert.equal(chamadas.length, 0);
+      assert.equal(auditorias.length, 0);
+    });
+    test('id inválido: 404', async () => {
+      assert.equal((await req('POST', '/api/v1/hub/campanhas/abc/turnos-desconsiderados', { json: corpo })).status, 404);
+      assert.equal((await req('DELETE', `${URL_}/0`)).status, 404);
+    });
+    test('201: RPC com entidade do token (idEmpresa do corpo ignorado), auditoria só com os dados validados', async () => {
+      respostas['rpc/hub_campanha_desconsiderar_turno'] = { campanhaId: 5, turno, alterada: true };
+      const r = await req('POST', URL_, { json: { ...corpo, idEmpresa: 999 } });
+      assert.equal(r.status, 201);
+      assert.deepEqual(r.body, { id: 3, data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte', criadoPor: 7, criadoEm: '2026-11-20T10:00:00Z' });
+      assert.deepEqual(chamadas[0].body, { p_id_empresa: 6, p_campanha_id: 5, p_data: '2026-11-20', p_periodo: 'JANTAR', p_motivo: 'Chuva forte' });
+      assert.equal(auditorias.length, 1);
+      assert.equal(auditorias[0].acao, 'campanha.turno_desconsiderado');
+      assert.deepEqual(auditorias[0].detalhes, { data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte' });
+    });
+    test('alterada=false: 200 sem auditoria', async () => {
+      respostas['rpc/hub_campanha_desconsiderar_turno'] = { campanhaId: 5, turno, alterada: false };
+      assert.equal((await req('POST', URL_, { json: corpo })).status, 200);
+      assert.equal(auditorias.length, 0);
+    });
+    test('tokens da RPC viram HTTP', async () => {
+      for (const [token, status] of [['TURNO_FORA_DA_CAMPANHA', 422], ['MOTIVO_INVALIDO', 422], ['CAMPANHA_SITUACAO_INVALIDA', 409], ['CAMPANHA_NAO_ENCONTRADA', 404]]) {
+        respostas['rpc/hub_campanha_desconsiderar_turno'] = rpcErr(token);
+        const r = await req('POST', URL_, { json: corpo });
+        assert.deepEqual([r.status, r.body], [status, { erro: token }]);
+      }
+      assert.equal(auditorias.length, 0);
+    });
+    test('DELETE 200: RPC com turno, auditoria com motivoOriginal; alterada=false não audita; TURNO_NAO_ENCONTRADO 404', async () => {
+      respostas['rpc/hub_campanha_reativar_turno'] = { campanhaId: 5, turno, alterada: true };
+      const r = await req('DELETE', `${URL_}/3`);
+      assert.equal(r.status, 200);
+      assert.deepEqual(chamadas[0].body, { p_id_empresa: 6, p_campanha_id: 5, p_turno_id: 3 });
+      assert.equal(auditorias[0].acao, 'campanha.turno_reativado');
+      assert.deepEqual(auditorias[0].detalhes, { data: '2026-11-20', periodo: 'JANTAR', motivoOriginal: 'Chuva forte' });
+      respostas['rpc/hub_campanha_reativar_turno'] = { campanhaId: 5, turno, alterada: false };
+      await req('DELETE', `${URL_}/3`);
+      assert.equal(auditorias.length, 1);
+      respostas['rpc/hub_campanha_reativar_turno'] = rpcErr('TURNO_NAO_ENCONTRADO');
+      assert.equal((await req('DELETE', `${URL_}/3`)).status, 404);
+    });
+    test('detalhe repassa turnosDesconsiderados em camelCase', async () => {
+      respostas['rpc/hub_campanha_detalhe'] = { id: 5, turnos_desconsiderados: [{ id: 3, criado_por: 'Ana' }] };
+      const r = await req('GET', '/api/v1/hub/campanhas/5');
+      assert.deepEqual(r.body.turnosDesconsiderados, [{ id: 3, criadoPor: 'Ana' }]);
+    });
+  });
+
   test('visibilidade: 200 {id,visivelApp}, RPC com p_id/p_visivel, claims da entidade do token', async () => {
     for (const visivel of [true, false]) {
       chamadas = [];

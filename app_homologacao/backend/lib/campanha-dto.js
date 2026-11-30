@@ -28,6 +28,9 @@ const TOKENS_HTTP = {
   OPCAO_DESCONHECIDA: 422,
   FECHAMENTO_ANTECIPADO: 409,
   FOTO_INVALIDA: 422,
+  TURNO_FORA_DA_CAMPANHA: 422,
+  MOTIVO_INVALIDO: 422,
+  TURNO_NAO_ENCONTRADO: 404,
   CONFIRMACAO_AUSENTE: 422,
   SEM_VINCULO: 404,
   VALIDACAO: 422,
@@ -75,6 +78,19 @@ function dataPremioNaFaixa(data, ini, fim) {
   const i = dataReal(ini);
   const f = dataReal(fim);
   return d !== null && i !== null && f !== null && d >= i && d <= f + 365 * 86400000;
+}
+
+/** Desconsiderar turno (0134): `{data, periodo, motivo}`; mesmos limites do banco (período 1..60 canonizado, motivo 3..200). */
+function validarTurnoDesconsiderado(corpo) {
+  const b = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
+  if (dataReal(b.data) === null) return falha('data');
+  if (typeof b.periodo !== 'string') return falha('periodo');
+  const periodo = canonizar(b.periodo);
+  if (tam(periodo) < 1 || tam(periodo) > 60) return falha('periodo');
+  if (typeof b.motivo !== 'string') return falha('motivoTurno');
+  const motivo = b.motivo.trim();
+  if (tam(motivo) < 3 || tam(motivo) > 200) return falha('motivoTurno');
+  return { ok: true, dados: { data: b.data, periodo, motivo } };
 }
 
 /** null/undefined = todos; senão 1..50 itens de 1..120 caracteres, canonizados e sem repetição. */
@@ -412,6 +428,6 @@ module.exports = {
   enviarFoto,
   IMAGEM_MAX_BYTES, SITUACOES_CAMPANHA, SITUACOES_RANKING, POR_PAGINA, MIMES_IMAGEM, TOKENS_HTTP,
   TETO_CENTAVOS, CABECALHO_ESPERADO,
-  mapearErroRpc, canonizar, validarFormulario, dataPremioNaFaixa, lerListaQuery, detectarImagem,
+  mapearErroRpc, canonizar, validarFormulario, validarTurnoDesconsiderado, dataPremioNaFaixa, lerListaQuery, detectarImagem,
   camelizar, appCampanha, appLista, contarAdiados, itemLista, detalhe, linhaRanking, linhaVencedor, linhaCategoria, linhasPlanilhaPremios, planilhaPremiosBuffer,
 };

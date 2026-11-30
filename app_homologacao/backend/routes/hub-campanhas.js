@@ -219,6 +219,31 @@ router.patch('/:id/data-premio', ...rota('PATCH /:id/data-premio', 'campanhas.ge
   return res.status(200).json({ id, dataPremio: data });
 }, { escrita: true }));
 
+// Desconsiderar o turno (dia + período) de TODA a campanha em andamento (0134). A RPC valida situação/faixa/turno,
+// grava e recalcula na mesma transação; reativar apaga a linha. `alterada:false` = já estava assim: sem trilha falsa.
+router.post('/:id/turnos-desconsiderados', ...rota('POST /:id/turnos-desconsiderados', 'campanhas.gerir', async (ctx, req, res) => {
+  if (!idValido(req.params.id)) return naoEncontrada(res);
+  const v = dto.validarTurnoDesconsiderado(req.body);
+  if (!v.ok) return validacao(res, v.campo, v.token);
+  const id = Number(req.params.id);
+  const r = await rpc('hub_campanha_desconsiderar_turno', {
+    p_id_empresa: ctx.entidadeAtiva, p_campanha_id: id, p_data: v.dados.data, p_periodo: v.dados.periodo, p_motivo: v.dados.motivo,
+  }, ctx.claims);
+  if (!r || r.alterada !== false) await auditar(ctx, 'campanha.turno_desconsiderado', id, v.dados);
+  return res.status(r && r.alterada === false ? 200 : 201).json(dto.camelizar(r || {}).turno || null);
+}, { escrita: true }));
+
+router.delete('/:id/turnos-desconsiderados/:turnoId', ...rota('DELETE /:id/turnos-desconsiderados/:turnoId', 'campanhas.gerir', async (ctx, req, res) => {
+  if (!idValido(req.params.id) || !idValido(req.params.turnoId)) return naoEncontrada(res);
+  const id = Number(req.params.id);
+  const r = await rpc('hub_campanha_reativar_turno', {
+    p_id_empresa: ctx.entidadeAtiva, p_campanha_id: id, p_turno_id: Number(req.params.turnoId),
+  }, ctx.claims);
+  const t = (r && r.turno) || {};
+  if (!r || r.alterada !== false) await auditar(ctx, 'campanha.turno_reativado', id, { data: t.data, periodo: t.periodo, motivoOriginal: t.motivo });
+  return res.status(200).json(dto.camelizar(r || {}).turno || null);
+}, { escrita: true }));
+
 router.delete('/:id', ...rota('DELETE /:id', 'campanhas.gerir', async (ctx, req, res) => {
   if (!idValido(req.params.id)) return naoEncontrada(res);
   const id = Number(req.params.id);

@@ -9,7 +9,8 @@
 # cenario fixo (valores calculados a mao) · (d) fechamento automatico + vencedores + aviso ·
 # (e) validacoes do §4 que vivem no banco · (g) hub_adiantamento_notificar apos a extracao ·
 # (h) 0129: campanha tipo extrato (turno valido/invalido/pendente, categoria por nome e familia, E6, privacidade do app,
-#     fechamento em fim+3, imutabilidade das colunas novas, idempotencia da 0129).
+#     fechamento em fim+3, imutabilidade das colunas novas, idempotencia da 0129) · (i) 0134: desconsiderar o turno de um dia
+#     (nota, extrato, lista por entregador, reativar, recusas, RLS/GRANT, idempotencia da migration).
 # ((f) = rodar os drivers de adiantamento/avisos existentes; ver o relatorio.)
 #
 # "Hoje" e fixado por CREATE OR REPLACE de hub_hoje_sp() NESTE stack efemero (percorre a semana).
@@ -29,6 +30,7 @@
 #   CAMP_NEG=data_premio -> (0133/D5) gatilho de imutabilidade deixa de liberar data_premio (prova: alterar a data apos lancar deve FALHAR)
 #   CAMP_NEG=view_escopo -> (0133/C2) hub_areas_por_entregador sem o WHERE de escopo (prova: o check de isolamento entre empresas deve FALHAR)
 #   CAMP_NEG=c1        -> (0133/C1) a coluna descarte_turno_min e recriada SEM a migracao de dado das fechadas (prova: o check C1 da 1a aplicacao deve FALHAR)
+#   CAMP_NEG=desconsiderar -> (0134) predicado unico de turno desconsiderado SEMPRE vazio, aplicado depois da reaplicacao da 0134 (prova: os checks 0134 de nota/extrato/lista devem FALHAR)
 #   CAMP_NEG=escopo    -> remove a policy de escopo de "Campanha" (prova (b): a leitura direta vaza)
 #   CAMP_NEG=excluir   -> (so na secao 0128) remove a checagem de lancada_em de hub_campanha_excluir E desliga o gatilho de DELETE
 #                         (0128: sem os DOIS, a lancada nao e apagada; so a RPC sem o gatilho daria o mesmo token)
@@ -174,13 +176,14 @@ case "${CAMP_NEG:-}" in
     echo "NEG descarte: predicado de descarte agora SEMPRE falso (conferido no corpo vivo)";;
   semijoin)
     patch_fn 'hub_campanha_recalcular_interno(integer)' 's/upper(hub_subpraca_efetiva(pt\.subpraca, pt\.origem))/upper(btrim(pt.subpraca))/'
-    patch_fn 'hub_campanha_turnos_extrato_q(integer,date,date,integer,text[],text[],text[],text[],numeric,numeric,numeric,integer,timestamp with time zone,integer)' 's/upper(hub_subpraca_efetiva(pt\.subpraca, pt\.origem))/upper(btrim(pt.subpraca))/'
-    own "SELECT NOT (pg_get_functiondef('hub_campanha_recalcular_interno(integer)'::regprocedure) ~ 'hub_subpraca_efetiva') AND NOT (pg_get_functiondef('hub_campanha_turnos_extrato_q(integer,date,date,integer,text[],text[],text[],text[],numeric,numeric,numeric,integer,timestamp with time zone,integer)'::regprocedure) ~ 'hub_subpraca_efetiva')" | grep -q t || { echo "ABORTA: reversao semijoin nao esta nos corpos vivos — controle OCO"; exit 1; }
+    patch_fn 'hub_campanha_turnos_extrato_q(integer,date,date,integer,text[],text[],text[],text[],numeric,numeric,numeric,integer,timestamp with time zone,integer,integer)' 's/upper(hub_subpraca_efetiva(pt\.subpraca, pt\.origem))/upper(btrim(pt.subpraca))/'
+    own "SELECT NOT (pg_get_functiondef('hub_campanha_recalcular_interno(integer)'::regprocedure) ~ 'hub_subpraca_efetiva') AND NOT (pg_get_functiondef('hub_campanha_turnos_extrato_q(integer,date,date,integer,text[],text[],text[],text[],numeric,numeric,numeric,integer,timestamp with time zone,integer,integer)'::regprocedure) ~ 'hub_subpraca_efetiva')" | grep -q t || { echo "ABORTA: reversao semijoin nao esta nos corpos vivos — controle OCO"; exit 1; }
     echo "NEG semijoin: semi-join da nota e do extrato sem hub_subpraca_efetiva (conferido nos corpos vivos)";;
   data_premio)
     patch_fn 'hub_campanha_imutavel_trg()' "s/'data_premio'\];/'visivel_app'];/"
     own "SELECT pg_get_functiondef('hub_campanha_imutavel_trg()'::regprocedure) !~ '''data_premio'''" | grep -q t || { echo "ABORTA: reversao data_premio nao esta no corpo vivo — controle OCO"; exit 1; }
     echo "NEG data_premio: gatilho de imutabilidade sem 'data_premio' em v_livres (conferido no corpo vivo)";;
+  desconsiderar) : ;;  # aplicado na secao 0134 (a reaplicacao da 0134 desfaria a reversao)
   tempo_leitura) : ;;  # aplicado na secao 0130 (a 0129 e reaplicada antes dela e desfaria a reversao)
   escopo)
     psql_t -q -c 'DROP POLICY campanha_select_por_escopo ON "Campanha"; CREATE POLICY campanha_select_por_escopo ON "Campanha" FOR SELECT USING (true);'
@@ -1313,8 +1316,128 @@ FX="$(own "SELECT id FROM \"Campanha\" WHERE fechada_em IS NOT NULL ORDER BY id 
 own "ALTER TABLE \"Campanha\" DISABLE TRIGGER trg_campanha_imutavel; UPDATE \"Campanha\" SET descarte_turno_min = 5 WHERE id=$FX; ALTER TABLE \"Campanha\" ENABLE TRIGGER trg_campanha_imutavel;" >/dev/null
 check "0133/C1: reaplicar a migration NAO zera campanha fechada depois da 0133 (idempotencia real: bloco so na 1a aplicacao)" "$(psql_relaxed -v ON_ERROR_STOP=1 -q -f - < "$HUB_DIR/migrations/0133_campanhas_parametrizacao.sql" 2>&1 | grep -c ERROR)|$(own "SELECT descarte_turno_min FROM \"Campanha\" WHERE id=$FX")" "0|5"
 check "0133/C1: o recalculo final da migration manteve o ranking das campanhas em andamento (ND5 = 9 linhas)" "$(own "SELECT count(*) FROM \"CampanhaRanking\" WHERE campanha_id=$ND5")" "9"
-check "0133: depois de reaplicar, os corpos vivos sao os da 0133 (lancar FIM_NO_PASSADO, gatilho com data_premio, nota com descarte, _q de 14 args unico)" "$(own "SELECT (pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ 'FIM_NO_PASSADO')::text||(pg_get_functiondef('hub_campanha_imutavel_trg()'::regprocedure) ~ '''data_premio''')::text||(pg_get_functiondef('hub_campanha_recalcular_interno(integer)'::regprocedure) ~ 'hub_campanha_turno_descartado')::text||(SELECT count(*) FROM pg_proc WHERE proname='hub_campanha_turnos_extrato_q')::text")" "truetruetrue1"
+check "0133: depois de reaplicar, os corpos vivos sao os da 0133 (lancar FIM_NO_PASSADO, gatilho com data_premio, nota com descarte, _q de 14 args recriada, 1)" "$(own "SELECT (pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ 'FIM_NO_PASSADO')::text||(pg_get_functiondef('hub_campanha_imutavel_trg()'::regprocedure) ~ '''data_premio''')::text||(pg_get_functiondef('hub_campanha_recalcular_interno(integer)'::regprocedure) ~ 'hub_campanha_turno_descartado')::text||(SELECT count(*) FROM pg_proc WHERE proname='hub_campanha_turnos_extrato_q' AND pronargs=14)::text")" "truetruetrue1"
 check "0133: reaplicar nao mexeu nos dados (ND5 ainda com 9 no ranking; P1 com a data $T9)" "$(own "SELECT (SELECT count(*) FROM \"CampanhaRanking\" WHERE campanha_id=$ND5)||'|'||(SELECT data_premio FROM \"Campanha\" WHERE id=$P1)")" "9|$T9"
+
+echo "--- 0134: desconsiderar o turno de um dia (todos os participantes) com a campanha em andamento ---"
+# Empresa 9012 (seed_param, mesmo cenario da 0133: dias 01..03/09/2027, turno 'JANTAR 18H-22H', 9 entregadores, "hoje" 03/09) + 1 turno
+# EXTRA da Ana em 02/09 ('ALMOCO 11H-14H', 9/10 aceitas, 8 pedidos, 3,6 h online) para provar "outro turno do mesmo dia continua".
+# Reaplica a 0134 ANTES (as reaplicacoes de 0133/0132/0131 acima trouxeram de volta corpos antigos e a assinatura de 14 args do _q).
+# Valores calculados a mao (tempo = 12960 s online / 14400 s do turno = 0,9; nota so de TEMPO = tempo x 100; min_turnos 1; descarte 5 min):
+#   NOTA antes:  Ana 4 turnos 90.00 (3 JANTAR + 1 ALMOCO) · Edu 3 turnos 60.70 ((2x12960+301)/(3x14400)) · Dora 2 turnos 90.00 (02/09 descartado, 300 s zerado)
+#                posicoes: Ana(32 pedidos) · Beto,Caio,Iva (24; empate -> id) · Dora,Gil (16) · Edu 60.70 · Fran 60.28 · Hana 60.14
+#   NOTA sem (02/09, JANTAR):  Ana 3 turnos · TODOS os demais perdem 02/09 -> 2 turnos 90.00 (Edu 301 s e Fran/Hana saem da media) · Ana (24 pedidos) 1o,
+#                os demais empatam em nota/pedidos(16)/tempo -> ordem por id: Beto,Caio,Dora,Edu,Fran,Gil,Hana,Iva
+#   NOTA sem (02/09, JANTAR) E (02/09, ALMOCO): Ana 2 turnos (os JANTAR de 01 e 03 seguem). Reativando so o JANTAR: Ana 3, Edu 3 (60.70).
+#   EXTRATO (credito R$ 20 Ana x3 JANTAR; R$ 20 Caio so 01/09; R$ 10 Dora/Edu x3 JANTAR; criterio tempo >= 0.7; min 1; base trabalhados):
+#                antes Ana 4|4|6000 · Edu 3|2|2000 · Caio 3|3|2000 · Dora 2|2|2000;  sem (02/09, JANTAR): Ana 3|3|4000 · Edu 2|2|2000 · Caio 2|2|2000 · Dora 2|2|2000
+for i in 1 2; do
+  R8="$(psql_relaxed -v ON_ERROR_STOP=1 -q -f - < "$HUB_DIR/migrations/0134_campanhas_desconsiderar_turno.sql" 2>&1 | grep -c ERROR)"
+  check "migration 0134 reaplicada ($i) sem erro (por cima dos corpos antigos reintroduzidos pelas reaplicacoes acima)" "$R8" "0"
+done
+check "0134: depois de reaplicar: _q de 15 args UNICO (a de 14 que a 0133 recriou foi dropada) e os corpos vivos usam o predicado unico" "$(own "SELECT (SELECT count(*) FROM pg_proc WHERE proname='hub_campanha_turnos_extrato_q')::text||(pg_get_functiondef('hub_campanha_recalcular_interno(integer)'::regprocedure) ~ 'hub_campanha_turnos_desconsiderados')::text||(pg_get_functiondef('hub_campanha_detalhe(integer)'::regprocedure) ~ 'turnosDesconsiderados')::text")" "1truetrue"
+check "0134: tabela com RLS ligada e SEM policy; authenticated sem nenhum privilegio direto; predicado/_chaves/JSON/_q (as 4, contadas) sem EXECUTE publico" "$(own "SELECT (SELECT relrowsecurity FROM pg_class WHERE relname='CampanhaTurnoDesconsiderado')::text||(SELECT count(*) FROM pg_policies WHERE tablename='CampanhaTurnoDesconsiderado')::text||has_table_privilege('authenticated','\"CampanhaTurnoDesconsiderado\"','SELECT,INSERT,UPDATE,DELETE')::text||(SELECT count(*)::text||bool_or(has_function_privilege('authenticated',p.oid,'EXECUTE'))::text FROM pg_proc p WHERE p.proname IN ('hub_campanha_turnos_desconsiderados','hub_campanha_turnos_desconsiderados_chaves','hub_campanha_turno_desc_json','hub_campanha_turnos_extrato_q'))||has_function_privilege('authenticated','hub_campanha_desconsiderar_turno(integer,integer,date,text,text)','EXECUTE')::text||has_function_privilege('authenticated','hub_campanha_reativar_turno(integer,integer,bigint)','EXECUTE')::text")" "true0false4falsetruetrue"
+
+seed_param 9012 92200000000000 q r 1 12
+psql_t -q <<'SQL' >"$TMP/seed134.log" 2>&1 || { echo "FAIL: seed 0134"; cat "$TMP/seed134.log"; exit 1; }
+INSERT INTO "PerformanceTurno" (id_empresa, importacao_id, entregador_id, data_periodo, periodo, duracao, subpraca, origem,
+       corridas_ofertadas, corridas_aceitas, corridas_completadas, pedidos_concluidos, tempo_disponivel, hash_linha)
+SELECT 9012, (SELECT id FROM "ImportacaoArquivo" WHERE hash_sha256=repeat('q',64)), e.id, '2027-09-02', 'ALMOCO 11H-14H', interval '4 hours', NULL, NULL,
+       10, 9, 9, 8, make_interval(secs => 12960::float8), md5('almoco0134')||md5('almoco0134b')
+FROM "Entregador" e WHERE e.nome = 'Ana Param' AND e.id_empresa = 9012;
+REFRESH MATERIALIZED VIEW mv_performance_dia;
+SQL
+ADM12='adm12@example.com'; FIN12='fin12@example.com'; OP12='op12@example.com'; E9012='[9012]'
+ANA12=92200000000001
+hoje 2027-09-03
+NA="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Nota Desc')")"
+NT="$(salvar $ADM12 $E9012 9012 NULL "$(body 'Nota so Jantar' 2027-09-01 2027-09-03 null '["jantar 18h-22h"]' null 1 0 0 100 0 "$NOCUT")")"
+NR="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Nota Rascunho')")"
+NX="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Nota Cancelada')")"
+NZ="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Nota Fechada')")"
+XA="$(salvar $ADM12 $E9012 9012 NULL "$(xbody 'Extrato Desc' 2027-09-01 2027-09-03 '["Corridas"]' trabalhados "$XC_T" 1 null)")"
+for i in $NA $NT $NX $NZ $XA; do rpc $ADM12 $E9012 9012 "SELECT hub_campanha_lancar($i);" >/dev/null; done
+rpc $ADM12 $E9012 9012 "SELECT hub_campanha_cancelar($NX,'cancelada no teste 0134');" >/dev/null
+DESC() { rpc $ADM12 $E9012 9012 "SELECT hub_campanha_desconsiderar_turno(9012,$1,'$2','$3','$4');"; }   # DESC <campanha> <data> <periodo> <motivo>
+REAT() { rpc $ADM12 $E9012 9012 "SELECT hub_campanha_reativar_turno(9012,$1,$2);"; }                    # REAT <campanha> <turno-id>
+nrk() { own "SELECT r.turnos||'|'||COALESCE(r.nota::text,'-')||'|'||r.situacao FROM \"CampanhaRanking\" r JOIN \"Entregador\" e ON e.id=r.entregador_id WHERE r.campanha_id=$1 AND e.nome='$2' AND e.id_empresa=9012"; }
+npos() { own "SELECT string_agg(e.nome, ',' ORDER BY r.posicao) FROM \"CampanhaRanking\" r JOIN \"Entregador\" e ON e.id=r.entregador_id WHERE r.campanha_id=$1 AND r.posicao IS NOT NULL" | sed 's/ Param//g'; }
+xr12() { own "SELECT r.situacao||'|'||r.turnos||'|'||COALESCE(r.turnos_validos::text,'-')||'|'||COALESCE(r.valor_centavos::text,'-') FROM \"CampanhaRanking\" r JOIN \"Entregador\" e ON e.id=r.entregador_id WHERE r.campanha_id=$1 AND e.nome='$2' AND e.id_empresa=9012"; }
+xlist() { own "SELECT string_agg(data_periodo::text||' '||periodo, ',' ORDER BY data_periodo, periodo) FROM hub_campanha_turnos_extrato((SELECT c FROM \"Campanha\" c WHERE id=$1), (SELECT id FROM \"Entregador\" WHERE nome='Ana Param' AND id_empresa=9012))"; }
+ANA_ANTES='2027-09-01 JANTAR 18H-22H,2027-09-02 ALMOCO 11H-14H,2027-09-02 JANTAR 18H-22H,2027-09-03 JANTAR 18H-22H'
+
+if [ "${CAMP_NEG:-}" = desconsiderar ]; then   # controle negativo: o predicado unico passa a devolver SEMPRE vazio (depois da reaplicacao da 0134 acima)
+  patch_fn 'hub_campanha_turnos_desconsiderados(integer)' 's/WHERE d\.campanha_id = p_campanha_id/WHERE false/'
+  own "SELECT pg_get_functiondef('hub_campanha_turnos_desconsiderados(integer)'::regprocedure) ~ 'WHERE false'" | grep -q t || { echo "ABORTA: reversao desconsiderar nao esta no corpo vivo — controle OCO"; exit 1; }
+  echo "NEG desconsiderar: predicado unico agora SEMPRE vazio (conferido no corpo vivo)"
+fi
+
+echo "  antes: nota e extrato com todos os turnos"
+check "0134 nota antes: Ana 4 turnos (3 JANTAR + ALMOCO) · Edu 3 turnos 60.70" "$(nrk $NA 'Ana Param')|$(nrk $NA 'Edu Param')" "4|90.00|classificado|3|60.70|classificado"
+check "0134 nota antes: ranking Ana, Beto, Caio, Iva, Dora, Gil, Edu, Fran, Hana" "$(npos $NA)" "Ana,Beto,Caio,Iva,Dora,Gil,Edu,Fran,Hana"
+check "0134 extrato antes: Ana 4|4|6000 · Edu 3|2|2000 · Caio 3|3|2000 · Dora 2|2|2000" "$(xr12 $XA 'Ana Param')|$(xr12 $XA 'Edu Param')|$(xr12 $XA 'Caio Param')|$(xr12 $XA 'Dora Param')" "classificado|4|4|6000|classificado|3|2|2000|classificado|3|3|2000|classificado|2|2|2000"
+check "0134 extrato antes: lista de turnos da Ana (hub_campanha_turnos_extrato) tem os 4" "$(xlist $XA)" "$ANA_ANTES"
+
+echo "  desconsiderar (02/09, JANTAR)"
+R="$(DESC $NA 2027-09-02 ' jantar 18h-22h ' 'chuva forte na cidade')"
+check "0134 retorno: alterada=true, turno normalizado (UPPER/btrim) com motivo e criadoPor = nome do usuario" "$(printf '%s' "$R" | jq -c '[.alterada,.nome,.turno.data,.turno.periodo,.turno.motivo,.turno.criadoPor]')" '[true,"Nota Desc","2027-09-02","JANTAR 18H-22H","chuva forte na cidade","Adm 9012"]'
+TD1="$(printf '%s' "$R" | jq -r '.turno.id')"
+check "0134 nota: Ana 3 turnos (o ALMOCO do mesmo dia e os JANTAR de 01 e 03 seguem) · Edu 2 turnos 90.00 (o turno de 301 s saiu)" "$(nrk $NA 'Ana Param')|$(nrk $NA 'Edu Param')" "3|90.00|classificado|2|90.00|classificado"
+check "0134 nota: Dora (turno do dia ja descartado) e Beto perdem o dia: 2 turnos" "$(nrk $NA 'Dora Param')|$(nrk $NA 'Beto Param')" "2|90.00|classificado|2|90.00|classificado"
+check "0134 nota: ranking recalculado na hora (Ana, Beto, Caio, Dora, Edu, Fran, Gil, Hana, Iva)" "$(npos $NA)" "Ana,Beto,Caio,Dora,Edu,Fran,Gil,Hana,Iva"
+check "0134 nota: so a campanha NA mudou (a que tem turnos=[JANTAR] ainda conta o dia: Edu 3 turnos 60.70)" "$(nrk $NT 'Edu Param')" "3|60.70|classificado"
+check "0134: linha gravada com a empresa, o par normalizado e o usuario (sub do JWT)" "$(own "SELECT id_empresa||'|'||data||'|'||periodo||'|'||(criado_por = (SELECT id FROM \"Usuario\" WHERE email='$ADM12'))::text FROM \"CampanhaTurnoDesconsiderado\" WHERE id=$TD1")" "9012|2027-09-02|JANTAR 18H-22H|true"
+R="$(DESC $NA 2027-09-02 'JANTAR 18H-22H' 'outro motivo')"
+check "0134 idempotente: repetir devolve alterada=false com o MESMO id/motivo e nao duplica" "$(printf '%s' "$R" | jq -c '[.alterada,.turno.id==('"$TD1"'),.turno.motivo]')|$(own "SELECT count(*) FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id=$NA")" '[false,true,"chuva forte na cidade"]|1'
+
+echo "  extrato (ranking E lista de turnos por entregador)"
+R="$(DESC $XA 2027-09-02 'JANTAR 18H-22H' 'pane no app')"
+check "0134 extrato: Ana 3|3|4000 (perde o credito de 02/09) · Edu 2|2|2000 · Caio 2|2|2000 · Dora 2|2|2000 (ja nao contava)" "$(xr12 $XA 'Ana Param')|$(xr12 $XA 'Edu Param')|$(xr12 $XA 'Caio Param')|$(xr12 $XA 'Dora Param')" "classificado|3|3|4000|classificado|2|2|2000|classificado|2|2|2000|classificado|2|2|2000"
+check "0134 extrato: hub_campanha_turnos_extrato(campanha, entregador) tambem perde o turno (o ALMOCO de 02/09 fica)" "$(xlist $XA)" "2027-09-01 JANTAR 18H-22H,2027-09-02 ALMOCO 11H-14H,2027-09-03 JANTAR 18H-22H"
+check "0134 app: o motorista ve a lista sem o turno (3 linhas) e NADA sobre desconsiderados no payload" "$(app $ANA12 "SELECT jsonb_array_length(hub_motorista_campanha_turnos($XA));")|$(app $ANA12 "SELECT (hub_motorista_campanha($XA)::text || hub_motorista_campanha_turnos($XA)::text) ~* 'desconsider';")" "3|f"
+check "0134 detalhe (hub): turnosDesconsiderados com data, periodo, motivo e nome; vazio nas outras campanhas" "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_detalhe($XA)->'turnosDesconsiderados';" | jq -c '[.[]|[.data,.periodo,.motivo,.criadoPor]]')|$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_detalhe($NT)->'turnosDesconsiderados';")" '[["2027-09-02","JANTAR 18H-22H","pane no app","Adm 9012"]]|[]'
+check "0134 lista de campanhas NAO carrega os turnos (so o detalhe)" "$(rpc $ADM12 $E9012 9012 "SELECT (item ? 'turnosDesconsiderados') FROM hub_campanha_listar(9012,NULL) WHERE (item->>'id')::int=$XA;")" "f"
+
+echo "  outro turno / outro dia continuam; reativar devolve o ranking original"
+R="$(DESC $NA 2027-09-02 'ALMOCO 11H-14H' 'segundo turno do dia')"; TD2="$(printf '%s' "$R" | jq -r '.turno.id')"
+check "0134 nota: com os DOIS turnos de 02/09 fora, Ana tem 2 turnos (os JANTAR de 01 e 03 seguem)" "$(nrk $NA 'Ana Param')" "2|90.00|classificado"
+R="$(REAT $NA $TD1)"
+check "0134 reativar so o JANTAR: Ana 3 (01 e 03 JANTAR + 02 JANTAR; o ALMOCO segue fora) · Edu volta a 3 turnos 60.70" "$(printf '%s' "$R" | jq -c '[.alterada,.turno.id==('"$TD1"')]')|$(nrk $NA 'Ana Param')|$(nrk $NA 'Edu Param')" "[true,true]|3|90.00|classificado|3|60.70|classificado"
+R="$(REAT $NA $TD2)"
+check "0134 reativar tudo devolve o ranking ORIGINAL (4 turnos da Ana, mesma ordem e notas)" "$(nrk $NA 'Ana Param')|$(nrk $NA 'Edu Param')|$(npos $NA)|$(own "SELECT count(*) FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id=$NA")" "4|90.00|classificado|3|60.70|classificado|Ana,Beto,Caio,Iva,Dora,Gil,Edu,Fran,Hana|0"
+R="$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_detalhe($XA)->'turnosDesconsiderados'->0->>'id';")"
+REAT $XA "$R" >/dev/null
+check "0134 extrato: reativar devolve Ana 4|4|6000, Edu 3|2|2000 e a lista de 4 turnos" "$(xr12 $XA 'Ana Param')|$(xr12 $XA 'Edu Param')|$(xlist $XA)" "classificado|4|4|6000|classificado|3|2|2000|$ANA_ANTES"
+check "0134 reativar de novo (linha ja removida) -> TURNO_NAO_ENCONTRADO" "$(tok "$(REAT $XA "$R")")" "TURNO_NAO_ENCONTRADO"
+DESC $NA 2027-09-02 'JANTAR 18H-22H' 'chuva de novo' >/dev/null
+TDN="$(own "SELECT id FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id=$NA")"
+DESC $XA 2027-09-02 'JANTAR 18H-22H' 'pane de novo' >/dev/null
+
+echo "  recusas"
+check "0134 rascunho -> CAMPANHA_SITUACAO_INVALIDA" "$(tok "$(DESC $NR 2027-09-02 'JANTAR 18H-22H' 'motivo valido')")" "CAMPANHA_SITUACAO_INVALIDA"
+check "0134 cancelada -> CAMPANHA_SITUACAO_INVALIDA (desconsiderar e reativar)" "$(tok "$(DESC $NX 2027-09-02 'JANTAR 18H-22H' 'motivo valido')")|$(tok "$(REAT $NX 1)")" "CAMPANHA_SITUACAO_INVALIDA|CAMPANHA_SITUACAO_INVALIDA"
+check "0134 data fora da janela (antes do inicio / depois do fim) / nula -> TURNO_FORA_DA_CAMPANHA" "$(tok "$(DESC $NA 2027-08-31 'JANTAR 18H-22H' 'motivo valido')")|$(tok "$(DESC $NA 2027-09-04 'JANTAR 18H-22H' 'motivo valido')")|$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_desconsiderar_turno(9012,$NA,NULL,'JANTAR 18H-22H','motivo valido');")")" "TURNO_FORA_DA_CAMPANHA|TURNO_FORA_DA_CAMPANHA|TURNO_FORA_DA_CAMPANHA"
+check "0134 periodo vazio / so espacos / > 60 -> TURNO_FORA_DA_CAMPANHA" "$(tok "$(DESC $NA 2027-09-02 '' 'motivo valido')")|$(tok "$(DESC $NA 2027-09-02 '   ' 'motivo valido')")|$(tok "$(DESC $NA 2027-09-02 "$(printf 'X%.0s' $(seq 61))" 'motivo valido')")" "TURNO_FORA_DA_CAMPANHA|TURNO_FORA_DA_CAMPANHA|TURNO_FORA_DA_CAMPANHA"
+check "0134 campanha com turnos=[JANTAR]: o turno ALMOCO esta fora -> TURNO_FORA_DA_CAMPANHA; o JANTAR passa" "$(tok "$(DESC $NT 2027-09-02 'ALMOCO 11H-14H' 'motivo valido')")|$(tok "$(DESC $NT 2027-09-02 'jantar 18h-22h' 'motivo valido')")" "TURNO_FORA_DA_CAMPANHA|"
+REAT $NT "$(own "SELECT id FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id=$NT")" >/dev/null
+check "0134 motivo curto (< 3 apos btrim) / vazio / nulo / > 200 -> MOTIVO_INVALIDO" "$(tok "$(DESC $NA 2027-09-03 'JANTAR 18H-22H' ' ab ')")|$(tok "$(DESC $NA 2027-09-03 'JANTAR 18H-22H' '')")|$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_desconsiderar_turno(9012,$NA,'2027-09-03','JANTAR 18H-22H',NULL);")")|$(tok "$(DESC $NA 2027-09-03 'JANTAR 18H-22H' "$(printf 'm%.0s' $(seq 201))")")" "MOTIVO_INVALIDO|MOTIVO_INVALIDO|MOTIVO_INVALIDO|MOTIVO_INVALIDO"
+check "0134 as recusas nao gravaram nada (so o par de 02/09 de NA e de XA)" "$(own "SELECT count(*) FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id IN ($NA,$NT,$NR,$NX,$XA)")" "2"
+check "0134 reativar o turno de OUTRA campanha (id valido, campanha errada) -> TURNO_NAO_ENCONTRADO e a linha segue" "$(tok "$(REAT $XA $TDN)")|$(own "SELECT count(*) FROM \"CampanhaTurnoDesconsiderado\" WHERE id=$TDN")" "TURNO_NAO_ENCONTRADO|1"
+check "0134 operador (sem campanhas.gerir) -> PERMISSAO_NEGADA; financeiro idem" "$(tok "$(rpc $OP12 $E9012 9012 "SELECT hub_campanha_desconsiderar_turno(9012,$NA,'2027-09-03','JANTAR 18H-22H','motivo valido');")")|$(tok "$(rpc $OP12 $E9012 9012 "SELECT hub_campanha_reativar_turno(9012,$NA,$TDN);")")" "PERMISSAO_NEGADA|PERMISSAO_NEGADA"
+check "0134 empresa fora do escopo -> FORA_DE_ESCOPO; campanha de OUTRA empresa com escopo proprio -> CAMPANHA_NAO_ENCONTRADA (nao vaza existencia)" "$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_desconsiderar_turno(9010,$NA,'2027-09-03','JANTAR 18H-22H','motivo valido');")")|$(tok "$(rpc $ADM10 $E9010 9010 "SELECT hub_campanha_desconsiderar_turno(9010,$NA,'2027-09-03','JANTAR 18H-22H','motivo valido');")")|$(tok "$(rpc $ADM10 $E9010 9010 "SELECT hub_campanha_reativar_turno(9010,$NA,$TDN);")")" "FORA_DE_ESCOPO|CAMPANHA_NAO_ENCONTRADA|CAMPANHA_NAO_ENCONTRADA"
+check "0134 motorista (claim sem escopo) nao chama as RPCs" "$(tok "$(app $ANA12 "SELECT hub_campanha_desconsiderar_turno(9012,$NA,'2027-09-03','JANTAR 18H-22H','motivo valido');")")" "FORA_DE_ESCOPO"
+check "0134 authenticated NAO le nem escreve a tabela direto (permission denied nos 4 comandos)" "$(tok "$(rpc $ADM12 $E9012 9012 'SELECT count(*) FROM "CampanhaTurnoDesconsiderado";')")|$(tok "$(rpc $ADM12 $E9012 9012 "INSERT INTO \"CampanhaTurnoDesconsiderado\" (campanha_id,id_empresa,data,periodo,motivo) VALUES ($NA,9012,'2027-09-03','JANTAR 18H-22H','direto');")")|$(tok "$(rpc $ADM12 $E9012 9012 "UPDATE \"CampanhaTurnoDesconsiderado\" SET motivo='x';")")|$(tok "$(rpc $ADM12 $E9012 9012 'DELETE FROM "CampanhaTurnoDesconsiderado";')")" "permission denied|permission denied|permission denied|permission denied"
+check "0134 authenticated nao chama o predicado nem o _q direto (sem EXECUTE)" "$(tok "$(rpc $ADM12 $E9012 9012 "SELECT * FROM hub_campanha_turnos_desconsiderados($NA);")")" "permission denied"
+check "0134 CHECKs da tabela (como dono): periodo fora do padrao e motivo curto barrados; par duplicado barrado" "$(tok "$(ownx "INSERT INTO \"CampanhaTurnoDesconsiderado\" (campanha_id,id_empresa,data,periodo,motivo) VALUES ($NA,9012,'2027-09-03','jantar','motivo valido')")")|$(tok "$(ownx "INSERT INTO \"CampanhaTurnoDesconsiderado\" (campanha_id,id_empresa,data,periodo,motivo) VALUES ($NA,9012,'2027-09-03','JANTAR 18H-22H','ab')")")|$(printf '%s' "$(ownx "INSERT INTO \"CampanhaTurnoDesconsiderado\" (campanha_id,id_empresa,data,periodo,motivo) SELECT campanha_id,id_empresa,data,periodo,motivo FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id=$NA")" | grep -c 'campanhaturnodesc_uk')" "violates check constraint \"campanhaturnodesc_periodo_chk\"|violates check constraint \"campanhaturnodesc_motivo_chk\"|1"
+
+echo "  campanha fechada: nada muda"
+hoje 2027-09-04
+R="$(rpc $ADM12 $E9012 9012 "SELECT hub_campanhas_recalcular_ativas(9012);")"
+check "0134: em fim+1 as campanhas de nota e o extrato fecham (NA, NT, NZ; o extrato so em fim+3)" "$(own "SELECT (SELECT fechada_em IS NOT NULL FROM \"Campanha\" WHERE id=$NA)::text||(SELECT fechada_em IS NOT NULL FROM \"Campanha\" WHERE id=$NZ)::text||(SELECT fechada_em IS NULL FROM \"Campanha\" WHERE id=$XA)::text")" "truetruetrue"
+check "0134 fechada: desconsiderar e reativar -> CAMPANHA_SITUACAO_INVALIDA; o ranking congelado segue sem Edu/Ana do dia 02 (Ana 3 turnos)" "$(tok "$(DESC $NA 2027-09-03 'JANTAR 18H-22H' 'motivo valido')")|$(tok "$(DESC $NZ 2027-09-02 'JANTAR 18H-22H' 'motivo valido')")|$(tok "$(REAT $NA $TDN)")|$(nrk $NA 'Ana Param')|$(own "SELECT count(*) FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id=$NA")" "CAMPANHA_SITUACAO_INVALIDA|CAMPANHA_SITUACAO_INVALIDA|CAMPANHA_SITUACAO_INVALIDA|3|90.00|classificado|1"
+check "0134 fechada: o recalculo interno e ignorado (nao refaz com turnos)" "$(own "SELECT hub_campanha_recalcular_interno($NA)::text")" '{"ignorada": true}'
+echo "  CASCADE: excluir um rascunho leva as linhas junto (nao ha FK solta)"
+check "0134: a FK e ON DELETE CASCADE" "$(own "SELECT confdeltype FROM pg_constraint WHERE conrelid='\"CampanhaTurnoDesconsiderado\"'::regclass AND contype='f'")" "c"
 
 echo "===================================================================="
 echo "CAMPANHAS-DB${CAMP_NEG:+ (controle negativo: $CAMP_NEG)}: PASS=$passes FAIL=$fails"

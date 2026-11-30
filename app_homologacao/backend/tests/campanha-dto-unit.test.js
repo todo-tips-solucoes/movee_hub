@@ -247,6 +247,7 @@ describe('mapearErroRpc (§5)', () => {
     CAMPANHA_NAO_ENCONTRADA: 404, CAMPANHA_IMUTAVEL: 409, CAMPANHA_SITUACAO_INVALIDA: 409, TETO_CAMPANHAS_ATIVAS: 409,
     PEDIDOS_SEM_COBERTURA: 422, FIM_NO_PASSADO: 422, FAIXAS_SOBREPOSTAS: 422, PESOS_INVALIDOS: 422, CORTE_SEM_PESO: 422,
     OPCAO_DESCONHECIDA: 422, FECHAMENTO_ANTECIPADO: 409, FOTO_INVALIDA: 422, CONFIRMACAO_AUSENTE: 422, SEM_VINCULO: 404, VALIDACAO: 422,
+    TURNO_FORA_DA_CAMPANHA: 422, MOTIVO_INVALIDO: 422, TURNO_NAO_ENCONTRADO: 404,
   };
   for (const [token, status] of Object.entries(esperado)) {
     test(`${token} -> ${status}`, () => {
@@ -334,5 +335,26 @@ describe('planilha de prêmios em dinheiro', () => {
   });
   test('TIPOS do lançamento externo inclui PREMIO_CAMPANHA', () => {
     assert.ok(lancamento.TIPOS.includes('PREMIO_CAMPANHA'));
+  });
+});
+
+describe('validarTurnoDesconsiderado (0134)', () => {
+  const ok = { data: '2026-11-20', periodo: ' jantar ', motivo: ' Chuva forte ' };
+  test('canoniza período, apara motivo e ignora campos extras', () => {
+    assert.deepEqual(dto.validarTurnoDesconsiderado({ ...ok, idEmpresa: 9 }), {
+      ok: true, dados: { data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte' },
+    });
+  });
+  test('recusa forma e limites do banco', () => {
+    const campo = (o) => { const r = dto.validarTurnoDesconsiderado({ ...ok, ...o }); return r.ok ? null : r.campo; };
+    assert.equal(campo({ data: '2026-02-30' }), 'data');
+    assert.equal(campo({ data: undefined }), 'data');
+    assert.equal(campo({ periodo: '   ' }), 'periodo');
+    assert.equal(campo({ periodo: 'x'.repeat(61) }), 'periodo');
+    assert.equal(campo({ periodo: 5 }), 'periodo');
+    assert.equal(campo({ motivo: ' ab ' }), 'motivoTurno');
+    assert.equal(campo({ motivo: 'x'.repeat(201) }), 'motivoTurno');
+    assert.equal(campo({ motivo: null }), 'motivoTurno');
+    assert.equal(dto.validarTurnoDesconsiderado(null).ok, false);
   });
 });
