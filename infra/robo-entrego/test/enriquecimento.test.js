@@ -469,8 +469,24 @@ describe('keep-alive da sessão com fila vazia (item 3)', () => {
     assert.deepEqual(page.chamadas, ['_evalRenovarSessao']);
   });
 
-  test('a margem é de 20 min (4 chances de 5 min antes de vencer)', () => {
-    assert.equal(KEEPALIVE_MARGEM_MS, 20 * 60_000);
+  test('a margem é de 30 min (cobre a guarda de -20 min + tick de 5 + sorteio de 2 do import)', () => {
+    assert.equal(KEEPALIVE_MARGEM_MS, 30 * 60_000);
+  });
+
+  // Caso real de 29/11: renovou 11:55:31; no último tick antes da guarda (12:35)
+  // faltavam ~20,5 min, não renovou, e o import das 13:02 achou a sessão morta.
+  test('refresh vencendo em 25 min (último tick antes da guarda do import) -> renova', async () => {
+    const page = pageEspiao();
+    const r = await rodar(page, sessaoComRefresh(Date.now() + 25 * 60_000));
+    assert.equal(r.keepAlive, 'renovada');
+    assert.deepEqual(page.chamadas, ['_evalRenovarSessao']);
+  });
+
+  test('refresh vencendo em 35 min -> ainda não toca o portal', async () => {
+    const page = pageEspiao();
+    const r = await rodar(page, sessaoComRefresh(Date.now() + 35 * 60_000));
+    assert.equal(r.keepAlive, null);
+    assert.deepEqual(page.chamadas, []);
   });
 });
 

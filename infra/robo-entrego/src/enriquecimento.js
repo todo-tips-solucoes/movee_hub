@@ -108,13 +108,22 @@ async function processarUmMotorista({ item, page, clienteHub, modo, dormir, busc
 // uma hora sem renovar. Sem isto, uma fila parada por > 60 min custa um login
 // completo (código por e-mail) no próximo trabalho. Com fila vazia, se faltam
 // <= KEEPALIVE_MARGEM_MS para o refresh vencer, renova. Sobre o PerimeterX:
-// são ~36 toques leves/dia (goto na origem + 1 POST via page.evaluate, como
-// toda chamada do robô), decisão do operador em 2026-09-05.
+// são ~45 toques leves/dia (goto na origem + 1 POST via page.evaluate, como
+// toda chamada do robô); teto de ~36 decidido em 2026-09-05, ampliado pelo
+// operador em 2026-12-01 para a margem de 30 min abaixo.
+//
+// A margem precisa cobrir o APAGÃO antes de cada import: a guarda do
+// docker-run-enriquecimento.sh não deixa o keep-alive rodar de T-20 a T+5, o
+// último tick (5 em 5 min) cai por volta de T-25 e o timer do import sorteia
+// até +2 min (RandomizedDelaySec=120). Com 20 min, um refresh que vencia entre
+// ~T-5 e T+2 ficava sem renovar e o import fazia login completo (código por
+// e-mail) — 6 de 18 imports entre 26/11 e 01/12. Com 30 min, o que não renova
+// em T-25 ainda vale até depois de T+5.
 //
 // Regra dura: keep-alive NUNCA faz login completo. Refresh já vencido ou
 // ausente => não toca o portal; o próximo trabalho real reloga. Senão a fila
 // vazia viraria um código por hora.
-const KEEPALIVE_MARGEM_MS = 20 * 60_000;
+const KEEPALIVE_MARGEM_MS = 30 * 60_000;
 
 /** @returns {Promise<null|'renovada'|string>} null = não precisava/não podia; 'renovada'; ou 'falhou:<status>' */
 async function manterSessaoViva({ page, storageStatePath, agora = Date.now() }) {
