@@ -9,6 +9,7 @@ import {
   parseCampanhaLista,
   parseIdCriado,
   parseOpcoes,
+  parseTurnoDesconsiderado,
   parseRanking,
   parseVencedores,
   type CampanhaDetalhe,
@@ -17,6 +18,7 @@ import {
   type RankingResposta,
   type SituacaoCampanha,
   type SituacaoRanking,
+  type TurnoDesconsiderado,
   type Vencedor,
 } from './campanhas-dto';
 import type { CategoriaProducao } from './adiantamentos-api';
@@ -50,6 +52,10 @@ export const MENSAGENS_CAMPANHA: Record<string, string> = {
     'Ainda não dá para fechar com os dados que existem: isso só é liberado 3 dias depois do fim da campanha. Antes disso o fechamento é automático quando a importação do último dia chegar.',
   ARQUIVO_INVALIDO: 'A foto não serve: use JPEG, PNG ou WebP de até 500 KB.',
   FOTO_INVALIDA: 'A foto não serve: use JPEG, PNG ou WebP de até 500 KB.',
+  TURNO_FORA_DA_CAMPANHA:
+    'Esse dia e turno não fazem parte da campanha: confira se a data está entre o início e o fim e se o turno é um dos escolhidos.',
+  MOTIVO_INVALIDO: 'Informe o motivo, de 3 a 200 caracteres.',
+  TURNO_NAO_ENCONTRADO: 'Esse turno desconsiderado não existe mais. Atualize a página.',
   CONFIRMACAO_AUSENTE: 'Marque a caixa de confirmação para lançar.',
   VALIDACAO: 'Há campos inválidos. Confira o formulário e tente novamente.',
   LIMITE_EXCEDIDO: 'Muitas tentativas em pouco tempo. Aguarde alguns minutos.',
@@ -74,6 +80,9 @@ const CAMPO_EXTRATO: Record<string, string> = {
   categorias: 'Marque ao menos 1 categoria para compor o valor do turno.',
   dataPremio: 'A data do prêmio precisa estar entre o início da campanha e 365 dias depois do fim.',
   descarteTurnoMin: 'O descarte vai de 0 a 60 minutos (0 = não descarta).',
+  data: 'Escolha uma data válida.',
+  periodo: 'Escolha o turno (até 60 caracteres).',
+  motivoTurno: 'Informe o motivo, de 3 a 200 caracteres.',
   visivel: 'Valor de visibilidade inválido. Atualize a página e tente de novo.',
 };
 
@@ -160,6 +169,21 @@ export async function atualizarVisibilidadeCampanha(id: number, visivel: boolean
 /** Troca (ou limpa, com null) a data de pagamento/entrega do prêmio; vale também depois de lançar. */
 export async function alterarDataPremio(id: number, dataPremio: string | null): Promise<void> {
   await request<unknown>(`${BASE}/${id}/data-premio`, { method: 'PATCH', body: JSON.stringify({ dataPremio }) });
+}
+
+/** Tira o par (dia, turno) do ranking de TODOS os participantes; o ranking é recalculado na hora. */
+export async function desconsiderarTurno(
+  id: number,
+  corpo: { data: string; periodo: string; motivo: string }
+): Promise<TurnoDesconsiderado> {
+  return parseTurnoDesconsiderado(
+    await request<unknown>(`${BASE}/${id}/turnos-desconsiderados`, { method: 'POST', body: JSON.stringify(corpo) })
+  );
+}
+
+/** Devolve o turno ao ranking (só enquanto a campanha não fechou). */
+export async function reativarTurno(id: number, turnoId: number): Promise<void> {
+  await request<unknown>(`${BASE}/${id}/turnos-desconsiderados/${turnoId}`, { method: 'DELETE' });
 }
 
 export async function lancarCampanha(id: number): Promise<void> {

@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { PaginationControls } from '@/components/pagination-controls';
 import { CampanhaCancelarDialog } from '@/components/hub/campanha-cancelar-dialog';
 import { CampanhaDataPremioDialog } from '@/components/hub/campanha-data-premio-dialog';
+import { CampanhaDesconsiderarTurnoDialog } from '@/components/hub/campanha-desconsiderar-turno-dialog';
 import { CampanhaEntregaDialog } from '@/components/hub/campanha-entrega-dialog';
 import { CampanhaVisibilidade } from '@/components/hub/campanha-visibilidade';
 import { CampanhaSituacaoBadge, CampanhaTipoBadge, CampanhaVisibilidadeBadge } from '@/components/hub/status-badge';
@@ -33,6 +34,9 @@ import {
   obterCampanha,
   obterRanking,
   alterarDataPremio,
+  desconsiderarTurno,
+  obterOpcoes,
+  reativarTurno,
   obterVencedores,
   registrarEntrega,
   atualizarVisibilidadeCampanha,
@@ -129,7 +133,8 @@ function KpisExtrato({ c }: { c: CampanhaDetalhe }) {
   );
 }
 
-function RankingSecao({ campanha }: { campanha: CampanhaDetalhe }) {
+// `versao` muda quando o ranking foi recalculado por ação na página (desconsiderar/reativar turno): rebusca sem perder aba/página.
+function RankingSecao({ campanha, versao }: { campanha: CampanhaDetalhe; versao: number }) {
   const [aba, setAba] = useState<SituacaoRanking>('classificado');
   const [pagina, setPagina] = useState(1);
   const [linhas, setLinhas] = useState<LinhaRanking[]>([]);
@@ -156,7 +161,7 @@ function RankingSecao({ campanha }: { campanha: CampanhaDetalhe }) {
     return () => {
       vivo = false;
     };
-  }, [campanha.id, aba, pagina]);
+  }, [campanha.id, aba, pagina, versao]);
 
   const classificados = aba === 'classificado';
   return (
@@ -394,7 +399,71 @@ function VencedoresSecao({
   );
 }
 
-function RegrasTravadas({ c, onAlterarData }: { c: CampanhaDetalhe; onAlterarData?: () => void }) {
+function TurnosDesconsiderados({ c, onDesconsiderar, onReativar }: {
+  c: CampanhaDetalhe;
+  onDesconsiderar?: () => void;
+  onReativar?: (turnoId: number) => Promise<void>;
+}) {
+  const [confirmando, setConfirmando] = useState<number | null>(null);
+  const [emVoo, setEmVoo] = useState(false);
+  async function reativar(turnoId: number) {
+    if (!onReativar || emVoo) return;
+    setEmVoo(true);
+    try {
+      await onReativar(turnoId);
+    } finally {
+      setEmVoo(false);
+      setConfirmando(null);
+    }
+  }
+  return (
+    <div>
+      <dt className="text-xs font-medium text-muted-foreground">Turnos desconsiderados</dt>
+      <dd className="flex flex-col gap-2">
+        {c.turnosDesconsiderados.length === 0 ? (
+          <span>Nenhum</span>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {c.turnosDesconsiderados.map((t) => (
+              <li key={t.id} className="flex flex-col gap-1">
+                <span>
+                  {formatDiaMes(t.data)} · {t.periodo} — {t.motivo}
+                  {t.criadoPor && <span className="block text-xs text-muted-foreground">por {t.criadoPor}</span>}
+                </span>
+                {onReativar && (confirmando === t.id ? (
+                  <span className="flex flex-wrap gap-2">
+                    <Button size="sm" className="min-h-11 sm:min-h-8" disabled={emVoo} onClick={() => void reativar(t.id)}>
+                      Confirmar reativação
+                    </Button>
+                    <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" disabled={emVoo} onClick={() => setConfirmando(null)}>
+                      Manter fora
+                    </Button>
+                  </span>
+                ) : (
+                  <Button size="sm" variant="outline" className="min-h-11 w-fit sm:min-h-8" onClick={() => setConfirmando(t.id)}>
+                    Reativar
+                  </Button>
+                ))}
+              </li>
+            ))}
+          </ul>
+        )}
+        {onDesconsiderar && (
+          <Button size="sm" variant="outline" className="min-h-11 w-fit sm:min-h-8" onClick={onDesconsiderar}>
+            Desconsiderar turno
+          </Button>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function RegrasTravadas({ c, onAlterarData, onDesconsiderar, onReativar }: {
+  c: CampanhaDetalhe;
+  onAlterarData?: () => void;
+  onDesconsiderar?: () => void;
+  onReativar?: (turnoId: number) => Promise<void>;
+}) {
   const publico = [
     c.pracas === null ? 'Todas as praças' : c.pracas.join(', '),
     c.turnos === null ? 'todos os turnos' : `${c.turnos.join(', ')}`,
@@ -443,6 +512,7 @@ function RegrasTravadas({ c, onAlterarData }: { c: CampanhaDetalhe; onAlterarDat
             {textoDescarte(c.descarteTurnoMin)}
           </dd>
         </div>
+        <TurnosDesconsiderados c={c} onDesconsiderar={onDesconsiderar} onReativar={onReativar} />
         <div>
           <dt className="text-xs font-medium text-muted-foreground">Data do prêmio</dt>
           <dd className="flex flex-wrap items-center gap-2">
@@ -476,10 +546,13 @@ export default function CampanhaDetalhePage() {
   const [acaoErro, setAcaoErro] = useState<string | null>(null);
   const [cancelando, setCancelando] = useState(false);
   const [alterandoData, setAlterandoData] = useState(false);
+  const [desconsiderando, setDesconsiderando] = useState(false);
+  const [turnosOpcoes, setTurnosOpcoes] = useState<string[]>([]);
   const [salvandoVis, setSalvandoVis] = useState(false);
   // Gerar a planilha carimba `exportado_em`; a seção de vencedores busca a própria lista e só
   // reagia ao id da campanha (achado do E2E W4). Mudar a key a remonta e recarrega.
   const [versaoVencedores, setVersaoVencedores] = useState(0);
+  const [versaoRanking, setVersaoRanking] = useState(0);
   const hoje = hojeSP();
 
   const carregar = useCallback(() => {
@@ -550,6 +623,20 @@ export default function CampanhaDetalhePage() {
     c.dadosAte ? `dados até ${formatDiaMes(c.dadosAte)}` : null,
     c.fechadaEm ? `resultado final congelado em ${formatDataHora(c.fechadaEm)}` : null,
   ].filter(Boolean).join(' · ');
+  // Lançada e ainda não encerrada (a RPC é a guarda final); sem turno fixo na campanha, os turnos vêm das opções.
+  const podeDesconsiderar = podeGerir && (c.situacao === 'agendada' || ativa);
+  const { pracas: cPracas, turnos: cTurnos, modais: cModais } = c;
+  async function abrirDesconsiderar() {
+    if (cTurnos === null && turnosOpcoes.length === 0) {
+      try {
+        setTurnosOpcoes((await obterOpcoes({ pracas: cPracas, turnos: null, modais: cModais })).turnos);
+      } catch {
+        setAcaoErro('Não foi possível carregar os turnos. Tente de novo.');
+        return;
+      }
+    }
+    setDesconsiderando(true);
+  }
   const temDinheiro = c.premios.some((p) => p.tipo === 'dinheiro');
 
   return (
@@ -653,10 +740,36 @@ export default function CampanhaDetalhePage() {
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           {c.situacao === 'encerrada' && <VencedoresSecao key={versaoVencedores} campanha={c} podeEntregar={podeEntregar} onMudou={carregar} />}
-          {ativa && <RankingSecao campanha={c} />}
+          {ativa && <RankingSecao campanha={c} versao={versaoRanking} />}
         </div>
-        <RegrasTravadas c={c} onAlterarData={podeGerir && c.situacao !== 'cancelada' && !(c.situacao === 'encerrada' && c.premiosPendentes === 0) ? () => setAlterandoData(true) : undefined} />
+        <RegrasTravadas
+          c={c}
+          onDesconsiderar={podeDesconsiderar ? () => void abrirDesconsiderar() : undefined}
+          onReativar={podeDesconsiderar ? async (turnoId) => {
+            await acao(async () => {
+              await reativarTurno(c.id, turnoId);
+              toast.success('Turno reativado. O ranking foi recalculado.');
+              setVersaoRanking((v) => v + 1);
+              carregar();
+            });
+          } : undefined}
+          onAlterarData={podeGerir && c.situacao !== 'cancelada' && !(c.situacao === 'encerrada' && c.premiosPendentes === 0) ? () => setAlterandoData(true) : undefined} />
       </div>
+
+      <CampanhaDesconsiderarTurnoDialog
+        open={desconsiderando}
+        onOpenChange={setDesconsiderando}
+        dataInicio={c.dataInicio}
+        dataFim={c.dataFim}
+        turnos={c.turnos ?? turnosOpcoes}
+        onConfirmar={async (corpo) => {
+          await desconsiderarTurno(c.id, corpo);
+          toast.success('Turno desconsiderado. O ranking foi recalculado.');
+          setDesconsiderando(false);
+          setVersaoRanking((v) => v + 1);
+          carregar();
+        }}
+      />
 
       <CampanhaDataPremioDialog
         open={alterandoData}

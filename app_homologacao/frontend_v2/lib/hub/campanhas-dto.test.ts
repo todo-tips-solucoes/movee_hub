@@ -52,6 +52,7 @@ const DETALHE = {
   motivoCancelamento: null,
   fechadaEm: null,
   notaCorteTop10: 88.4,
+  turnosDesconsiderados: [{ id: 3, data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte', criadoPor: 'Ana R.', criadoEm: '2026-11-20T10:00:00Z' }],
 };
 
 const LINHA = {
@@ -95,6 +96,9 @@ describe('parse do item e da lista', () => {
 describe('parse do detalhe', () => {
   it('completo, com cortes nulos preservados', () => {
     expect(parseCampanhaDetalhe(DETALHE)).toEqual(DETALHE);
+    // detalhe sem a chave (backend antigo) = lista vazia
+    const { turnosDesconsiderados: _t, ...sem } = DETALHE; // eslint-disable-line @typescript-eslint/no-unused-vars
+    expect(parseCampanhaDetalhe(sem).turnosDesconsiderados).toEqual([]);
   });
 });
 

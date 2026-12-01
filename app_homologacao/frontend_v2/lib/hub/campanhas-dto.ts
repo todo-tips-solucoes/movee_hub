@@ -109,6 +109,16 @@ export interface PremioDetalhe {
   temFoto: boolean;
 }
 
+/** Turno (dia + período) desconsiderado de toda a campanha (0134). */
+export interface TurnoDesconsiderado {
+  id: number;
+  data: string;
+  periodo: string;
+  motivo: string;
+  criadoPor: string | null;
+  criadoEm: string | null;
+}
+
 export interface CampanhaDetalhe extends CampanhaItem {
   descricao: string;
   cortes: Cortes;
@@ -122,6 +132,7 @@ export interface CampanhaDetalhe extends CampanhaItem {
   motivoCancelamento: string | null;
   fechadaEm: string | null;
   notaCorteTop10: number | null;
+  turnosDesconsiderados: TurnoDesconsiderado[];
 }
 
 export type SituacaoRanking = 'classificado' | 'abaixo_corte' | 'sem_minimo' | 'sem_modal';
@@ -271,6 +282,18 @@ function parsePremio(raw: unknown): PremioDetalhe {
   };
 }
 
+export function parseTurnoDesconsiderado(raw: unknown): TurnoDesconsiderado {
+  const r = obj(raw, 'Turno desconsiderado');
+  return {
+    id: num(r.id),
+    data: str(r.data),
+    periodo: str(r.periodo),
+    motivo: str(r.motivo),
+    criadoPor: strOuNull(r.criadoPor),
+    criadoEm: strOuNull(r.criadoEm),
+  };
+}
+
 export function parseCampanhaDetalhe(raw: unknown): CampanhaDetalhe {
   const r = obj(raw, 'Detalhe de campanha');
   return {
@@ -287,6 +310,7 @@ export function parseCampanhaDetalhe(raw: unknown): CampanhaDetalhe {
     motivoCancelamento: strOuNull(r.motivoCancelamento),
     fechadaEm: strOuNull(r.fechadaEm),
     notaCorteTop10: numOuNull(r.notaCorteTop10),
+    turnosDesconsiderados: Array.isArray(r.turnosDesconsiderados) ? r.turnosDesconsiderados.map(parseTurnoDesconsiderado) : [],
   };
 }
 

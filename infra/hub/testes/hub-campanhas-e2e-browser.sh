@@ -50,7 +50,7 @@ PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.61.1-jammy"
 EVID_DIR="$REPO_DIR/docs/specs/envioMassa_homologacao/evidencias/campanhas"
 mkdir -p "$EVID_DIR"
 RUN_LOG="$EVID_DIR/campanhas-e2e-browser-run-$(date -u +%Y%m%dT%H%M%SZ).log"
-PHASES="${CAMP_PHASES:-1 2 3 4 5 6 7 8 9 10 11 12 13}"
+PHASES="${CAMP_PHASES:-1 2 3 4 5 6 7 8 9 10 11 12 13 14}"
 
 . "$HUB_DIR/scripts/lib.sh"
 DB_USER="$(get_var HUB_DB_USER "$ENV_FILE")"; DB_NAME="$(get_var HUB_DB_NAME "$ENV_FILE")"
@@ -547,7 +547,7 @@ T10='MADRUGADA 02H-06H'
 RO_EMAIL="camp-ro@example.test"
 # 2º admin só para as fases 10-13: o limitador de login do hub é 10/15 min por (IP, e-mail) e as fases 1-9 já gastam o do 1º
 ADMIN2_EMAIL="camp-admin2@example.test"
-if tem_fase 10 || tem_fase 11 || tem_fase 12 || tem_fase 13; then
+if tem_fase 10 || tem_fase 11 || tem_fase 12 || tem_fase 13 || tem_fase 14; then
   C_BRUNO_ENV="CAMP_MOT_BRUNO_CNPJ=$C_BRUNO"; C_CARLA_ENV="CAMP_MOT_CARLA_CNPJ=$C_CARLA"
 fi
 pid() { own "SELECT id FROM \"Campanha\" WHERE nome LIKE '$1%' AND lancada_em IS NOT NULL ORDER BY id DESC LIMIT 1"; }
@@ -614,7 +614,7 @@ SQL
   check_match "b/banco: depois de lançada, o descarte é imutável (CAMPANHA_IMUTAVEL)" "$R" 'CAMPANHA_IMUTAVEL'
 fi
 
-if tem_fase 11 || tem_fase 12 || tem_fase 13; then
+if tem_fase 11 || tem_fase 12 || tem_fase 13 || tem_fase 14; then
   T="$(own "SELECT hub_hoje_sp()")"; P1="$(pid 'Praça LIVRE E2E')"
   if [ "$(own "SELECT (fechada_em IS NOT NULL)::text FROM \"Campanha\" WHERE id=$P1")" != "true" ]; then
     T1="$(date -u -d "$T + 1 day" +%F)"
@@ -655,6 +655,16 @@ if tem_fase 13; then
   if [ -s "$DL/param-1.xlsx" ] && [ -s "$DL/param-2.xlsx" ]; then
     check "e/planilha: o re-download depois de alterar a data é IDÊNTICO (mesmas linhas e datas)" "$(xlsx_json "$DL/param-2.xlsx")" "$(xlsx_json "$DL/param-1.xlsx")"
   else echo "FAIL: planilhas param-1/param-2 ausentes para comparar"; fails=$((fails + 1)); fi
+fi
+
+# ============================ fase 14: desconsiderar turno (0134) ============================
+# Usa a campanha "Descarte zero E2E" da fase 10 (ativa, Bruno e Carla com 3 turnos): desconsidera T-1 -> ranking 2/2 -> reativa -> 3/3.
+if tem_fase 14; then
+  P2="$(pid 'Descarte zero E2E')"
+  check "0134/banco: antes, ranking da campanha de descarte 0 com 3 turnos cada" "$(rank_str "$P2")" "Bruno Teixeira Souza=3 Carla Dias Moreira=3"
+  roda_fase 14 15-hub-desconsiderar-turno CAMP_ADMIN_EMAIL="$ADMIN2_EMAIL" CAMP_T="$T"
+  check "0134/banco: depois de desconsiderar e reativar, ranking de volta a 3/3 e nenhum turno desconsiderado" \
+    "$(rank_str "$P2")|$(own "SELECT count(*) FROM \"CampanhaTurnoDesconsiderado\" WHERE campanha_id=$P2")" "Bruno Teixeira Souza=3 Carla Dias Moreira=3|0"
 fi
 
 # ------------------------------ relatório ------------------------------
