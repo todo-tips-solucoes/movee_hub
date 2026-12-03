@@ -1,8 +1,9 @@
 # serviço|tag para a qual a string vale|string ASCII que só existe nessa entrega.
 # Tag no ar diferente da registrada = FALHA (a prova seria do deploy anterior).
 # Acento não casa no docker exec.
-# backend e frontend_v2: deploy turno-desc (PR #343, main 5223a6d), provadas em 30/11 (nova >0, anterior =0).
+# backend: deploy turno-desc (PR #343, main 5223a6d), provada em 30/11 (nova >0, anterior =0).
 backend|turno-desc-5223a6d|hub_campanha_desconsiderar_turno
-frontend_v2|turno-desc-5223a6d|Turnos desconsiderados
+# frontend_v2: deploy retroativa (PR #346, main b2a4a21), provada em 03/12 (nova >0, anterior =0).
+frontend_v2|retroativa-b2a4a21|fecha sozinha na
 # frontend_motorista: deploy campanhas-param (PR #340, main 37765a0), provada em 26/11 (nova >0, anterior =0).
 frontend_motorista|campanhas-param-37765a0|Entrega prevista em
