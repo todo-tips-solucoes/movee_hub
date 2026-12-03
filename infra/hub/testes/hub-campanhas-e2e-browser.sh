@@ -20,7 +20,7 @@
 #       do hub; app: "Seu extrato na campanha", ✓/✕/… em "Seus turnos", NENHUM valor de terceiro
 #   (h) parametrização 0133 (fases 10-13): subpraça efetiva (origem + LIVRE) nas opções da campanha e na Performance
 #       do hub; descarte de turno curto (5 min / 0); nota com categorias; lançar em andamento (ranking nasce pronto);
-#       FIM_NO_PASSADO; data do prêmio (formulário, "Alterar data" + auditoria, quem só consulta não vê o botão, app
+#       lançar com fim no passado (0135: aviso "já terminou", fica Apurando); data do prêmio (formulário, "Alterar data" + auditoria, quem só consulta não vê o botão, app
 #       "Pagamento/Entrega prevista em", planilha com a data gravada e re-download idêntico depois de alterar a data)
 #
 # Ambiente: stack efêmero hub-test-<runid> (db + postgrest + backend, série de migrations completa).
@@ -632,7 +632,7 @@ fi
 if tem_fase 11; then
   rm -f "$DL"/param-1.xlsx
   roda_fase 11 11-hub-premio-exportar CAMP_ADMIN_EMAIL="$ADMIN2_EMAIL" CAMP_T="$T"
-  check "d/banco: a campanha de fim no passado continua RASCUNHO (nada lançado)" "$(own "SELECT count(*) FROM \"Campanha\" WHERE nome LIKE 'Fim no passado E2E%' AND lancada_em IS NOT NULL")" "0"
+  check "d/banco (0135): a campanha de fim no passado foi LANÇADA e NÃO fechada (apurando, sem vencedores)" "$(own "SELECT (count(*) > 0)::text||'/'||count(*) FILTER (WHERE fechada_em IS NOT NULL) FROM \"Campanha\" WHERE nome LIKE 'Fim no passado E2E%' AND lancada_em IS NOT NULL")" "true/0"
   check "e/banco: data_pagamento gravada no vencedor do dinheiro = data do prêmio (T+6); objeto sem data" \
     "$(own "SELECT string_agg(v.posicao||':'||COALESCE(v.data_pagamento::text,'-')||':'||(v.exportado_em IS NOT NULL)::text, ' | ' ORDER BY v.posicao) FROM \"CampanhaVencedor\" v WHERE v.campanha_id=$P1")" \
     "1:-:false | 2:$T6:true"

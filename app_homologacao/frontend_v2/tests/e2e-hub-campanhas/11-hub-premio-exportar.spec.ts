@@ -1,18 +1,19 @@
 // Fase 11 (0133): o driver fixou "hoje" em T+1 e fechou a campanha "Praça LIVRE E2E" (fim em T).
-//   d) campanha cujo fim já passou no banco (a tela ainda está em T): o diálogo mostra a mensagem de FIM_NO_PASSADO
+//   d) campanha com fim em T-1 (já passou, até 92 dias atrás: 0135): o diálogo avisa "já terminou", lança e fica Apurando com ranking
 //   e) vencedores: sem "Pagamento em" antes da planilha; depois dela, a data (T+6 = data do prêmio) na linha do dinheiro
 import { test, expect } from '@playwright/test';
 import { HUB, NOME_PARAM_LIVRE, apiHub, baixar, campanhaIdPorPrefixo, ddmm, env, loginHub, somaDias } from './_comum';
 
 const NOME_FIM = 'Fim no passado E2E';
 
-test('d) lançar campanha cujo fim já passou -> mensagem de FIM_NO_PASSADO; nada é lançado', async ({ page }, testInfo) => {
+test('d) lançar campanha cujo fim já passou (0135) -> aviso "já terminou", lança e fica Apurando com ranking', async ({ page }, testInfo) => {
   const T = env('CAMP_T');
+  const fim = somaDias(T, -1); // a tela está em T: o fim (T-1) já passou para o navegador e para o banco (hoje = T+1)
   const nome = NOME_FIM + (testInfo.retry ? ` r${testInfo.retry}` : '');
   await loginHub(page, env('CAMP_ADMIN_EMAIL'), env('CAMP_ADMIN_SENHA'));
   const d = JSON.parse((await apiHub(page, 'GET', `/hub/campanhas/${await campanhaIdPorPrefixo(page, NOME_PARAM_LIVRE)}`)).texto);
   const criado = await apiHub(page, 'POST', '/hub/campanhas', {
-    tipo: d.tipo, categorias: d.categorias, nome, descricao: d.descricao, dataInicio: d.dataInicio, dataFim: T,
+    tipo: d.tipo, categorias: d.categorias, nome, descricao: d.descricao, dataInicio: d.dataInicio < fim ? d.dataInicio : fim, dataFim: fim,
     pracas: d.pracas, turnos: d.turnos, modais: d.modais, minTurnos: d.minTurnos, pesos: d.pesos, cortes: d.cortes,
     premios: d.premios.map((p: Record<string, unknown>) => ({
       posicaoDe: p.posicaoDe, posicaoAte: p.posicaoAte, tipo: p.tipo, descricao: p.descricao, valorCentavos: p.valorCentavos,
@@ -25,11 +26,17 @@ test('d) lançar campanha cujo fim já passou -> mensagem de FIM_NO_PASSADO; nad
   await page.goto(`${HUB}/hub/dashboard/campanhas/${id}/editar`);
   await page.getByRole('button', { name: 'Revisar e lançar' }).click();
   const dlg = page.getByRole('dialog');
+  await expect(dlg.getByText(new RegExp(`Esta campanha já terminou em ${ddmm(fim)}\\. O ranking é calculado agora e ela fecha sozinha na próxima importação`))).toBeVisible();
+  await expect(dlg.getByText(/Esta campanha começou em/)).toHaveCount(0);
   await dlg.getByText(/Revisei tudo e entendo/).click();
   await dlg.getByRole('button', { name: 'Lançar campanha' }).click();
-  await expect(dlg.getByRole('alert')).toContainText('A campanha já terminou. Para lançar, o fim precisa ser hoje ou depois.');
+  await page.waitForURL(/\/hub\/dashboard\/campanhas\/\d+$/);
+  await expect(page.getByRole('heading', { level: 1, name: nome })).toBeVisible();
+  await expect(page.getByText('Apurando').first()).toBeVisible();
+  // o ranking nasceu na mesma transação do lançamento (sem importação nova) e os vencedores NÃO foram definidos
+  await expect(page.locator('tbody tr').first()).toContainText('Bruno Teixeira Souza');
   const depois = JSON.parse((await apiHub(page, 'GET', `/hub/campanhas/${id}`)).texto);
-  expect(depois.situacao).toBe('rascunho');
+  expect(depois.situacao).toBe('apurando');
 });
 
 test('e) vencedores: "Pagamento em" aparece com a planilha, na data do prêmio', async ({ page }) => {

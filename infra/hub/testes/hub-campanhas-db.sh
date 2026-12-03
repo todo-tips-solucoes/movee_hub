@@ -10,7 +10,8 @@
 # (e) validacoes do §4 que vivem no banco · (g) hub_adiantamento_notificar apos a extracao ·
 # (h) 0129: campanha tipo extrato (turno valido/invalido/pendente, categoria por nome e familia, E6, privacidade do app,
 #     fechamento em fim+3, imutabilidade das colunas novas, idempotencia da 0129) · (i) 0134: desconsiderar o turno de um dia
-#     (nota, extrato, lista por entregador, reativar, recusas, RLS/GRANT, idempotencia da migration).
+#     (nota, extrato, lista por entregador, reativar, recusas, RLS/GRANT, idempotencia da migration) · (j) 0135: lancar campanha
+#     retroativa (fim ate 92 dias atras: apurando, ranking no lancamento, o LANCAMENTO nao fecha mas o recalculo das ativas fecha, fechar em fim+3, desconsiderar turno).
 # ((f) = rodar os drivers de adiantamento/avisos existentes; ver o relatorio.)
 #
 # "Hoje" e fixado por CREATE OR REPLACE de hub_hoje_sp() NESTE stack efemero (percorre a semana).
@@ -31,6 +32,7 @@
 #   CAMP_NEG=view_escopo -> (0133/C2) hub_areas_por_entregador sem o WHERE de escopo (prova: o check de isolamento entre empresas deve FALHAR)
 #   CAMP_NEG=c1        -> (0133/C1) a coluna descarte_turno_min e recriada SEM a migracao de dado das fechadas (prova: o check C1 da 1a aplicacao deve FALHAR)
 #   CAMP_NEG=desconsiderar -> (0134) predicado unico de turno desconsiderado SEMPRE vazio, aplicado depois da reaplicacao da 0134 (prova: os checks 0134 de nota/extrato/lista devem FALHAR)
+#   CAMP_NEG=retroativa -> (0135) lancar volta ao corpo da 0133 (fim < hoje recusa), aplicado depois da reaplicacao da 0135 (prova: os checks 0135 de fim recente/limite 92 devem FALHAR)
 #   CAMP_NEG=escopo    -> remove a policy de escopo de "Campanha" (prova (b): a leitura direta vaza)
 #   CAMP_NEG=excluir   -> (so na secao 0128) remove a checagem de lancada_em de hub_campanha_excluir E desliga o gatilho de DELETE
 #                         (0128: sem os DOIS, a lancada nao e apagada; so a RPC sem o gatilho daria o mesmo token)
@@ -341,10 +343,10 @@ check "B2: premio de A com o id de campanha de OUTRO tenant -> CAMPANHA_NAO_ENCO
 check "foto: PUT do rascunho preserva a foto (premio com id)" "$(rpc $ADM $E9001 9001 "SELECT hub_campanha_salvar(9001,$ID_D,(SELECT jsonb_set('$(body 'Com Foto' 2026-12-01 2026-12-07 null null null 1 100 0 0 0 "$NOCUT" '[]')'::jsonb,'{premios}',jsonb_build_array(jsonb_build_object('id',$PID_D,'posicaoDe',1,'posicaoAte',1,'tipo','objeto','descricao','Bag nova','valorCentavos',null)))));" >/dev/null; own "SELECT descricao||':'||(foto IS NOT NULL) FROM \"CampanhaPremio\" WHERE id=$PID_D")" "Bag nova:true"
 
 echo "--- (e) lancar: inicio no passado, opcao desconhecida, cobertura de pedidos ---"
-ID_P="$(salvar $ADM $E9001 9001 NULL "$(body 'No Passado' 2026-11-20 2026-11-29 null null null 1 100 0 0 0 "$NOCUT")")"
-check "e/0133: data_fim < hoje -> FIM_NO_PASSADO (o inicio no passado, com fim futuro, passou a ser permitido: secao 0133)" "$(tok "$(rpc $ADM $E9001 9001 "SELECT hub_campanha_lancar($ID_P);")")" "FIM_NO_PASSADO"
+ID_P="$(salvar $ADM $E9001 9001 NULL "$(body 'No Passado' 2026-08-01 2026-08-20 null null null 1 100 0 0 0 "$NOCUT")")"
+check "e/0135: data_fim < hoje-92 (hoje 30/11 -> fim 20/08) -> FIM_NO_PASSADO (fim recente passou a ser permitido: secao 0135; inicio no passado: secao 0133)" "$(tok "$(rpc $ADM $E9001 9001 "SELECT hub_campanha_lancar($ID_P);")")" "FIM_NO_PASSADO"
 PID_P="$(own "SELECT min(id) FROM \"CampanhaPremio\" WHERE campanha_id=$ID_P")"
-check "B6: id de premio repetido no corpo -> VALIDACAO" "$(tok "$(salvar $ADM $E9001 9001 "$ID_P" "$(body 'No Passado' 2026-11-20 2026-11-29 null null null 1 100 0 0 0 "$NOCUT" "[{\"id\":$PID_P,\"posicaoDe\":1,\"posicaoAte\":1,\"tipo\":\"objeto\",\"descricao\":\"a\"},{\"id\":$PID_P,\"posicaoDe\":2,\"posicaoAte\":2,\"tipo\":\"objeto\",\"descricao\":\"b\"}]")")")" "VALIDACAO"
+check "B6: id de premio repetido no corpo -> VALIDACAO" "$(tok "$(salvar $ADM $E9001 9001 "$ID_P" "$(body 'No Passado' 2026-08-01 2026-08-20 null null null 1 100 0 0 0 "$NOCUT" "[{\"id\":$PID_P,\"posicaoDe\":1,\"posicaoAte\":1,\"tipo\":\"objeto\",\"descricao\":\"a\"},{\"id\":$PID_P,\"posicaoDe\":2,\"posicaoAte\":2,\"tipo\":\"objeto\",\"descricao\":\"b\"}]")")")" "VALIDACAO"
 ID_O="$(salvar $ADM $E9001 9001 NULL "$(body 'Praca Fantasma' 2026-12-01 2026-12-07 '["NAOEXISTE"]' null null 1 100 0 0 0 "$NOCUT")")"
 check "e: praca fora das opcoes -> OPCAO_DESCONHECIDA" "$(tok "$(rpc $ADM $E9001 9001 "SELECT hub_campanha_lancar($ID_O);")")" "OPCAO_DESCONHECIDA"
 ID_P3="$(salvar adm3@example.com '[9003]' 9003 NULL "$(body 'Sem Cobertura' 2026-12-01 2026-12-07 null null null 1 80 0 0 20 "$NOCUT")")"
@@ -1129,8 +1131,8 @@ VF="$(salvar $ADM10 $E9010 9010 NULL "$(body 'Futura ORIGEM B' 2027-09-10 2027-0
 check "0133/D3: nota com categorias salva (categorias gravadas)" "$(own "SELECT categorias::text FROM \"Campanha\" WHERE id=$NC")" "{Corridas}"
 NCF="$(salvar $ADM10 $E9010 9010 NULL "$(NOTA_T 'Nota categoria fantasma' | jq -c '.categorias=["Categoria Fantasma"]')")"
 check "0133/D3: lancar valida as categorias da NOTA como as do extrato (categoria sem turno -> OPCAO_DESCONHECIDA)" "$(tok "$(rpc $ADM10 $E9010 9010 "SELECT hub_campanha_lancar($NCF);")")" "OPCAO_DESCONHECIDA"
-PAS="$(salvar $ADM10 $E9010 9010 NULL "$(NOTA_T 'Passada' 2027-08-25 2027-09-02)")"
-check "0133/D4: lancar com data_fim < hoje -> FIM_NO_PASSADO" "$(tok "$(rpc $ADM10 $E9010 9010 "SELECT hub_campanha_lancar($PAS);")")" "FIM_NO_PASSADO"
+PAS="$(salvar $ADM10 $E9010 9010 NULL "$(NOTA_T 'Passada' 2027-05-01 2027-05-30)")"
+check "0133/D4 (0135): lancar com data_fim < hoje-92 (hoje 03/09 -> fim 30/05) -> FIM_NO_PASSADO" "$(tok "$(rpc $ADM10 $E9010 9010 "SELECT hub_campanha_lancar($PAS);")")" "FIM_NO_PASSADO"
 
 echo "  lancar em andamento (hoje 03/09, inicio 01/09): o ranking nasce pronto na mesma transacao (D4)"
 for i in $ND5 $ND0 $XD5 $XD0 $XL $NC $NL $NB $VF; do
@@ -1316,7 +1318,7 @@ FX="$(own "SELECT id FROM \"Campanha\" WHERE fechada_em IS NOT NULL ORDER BY id 
 own "ALTER TABLE \"Campanha\" DISABLE TRIGGER trg_campanha_imutavel; UPDATE \"Campanha\" SET descarte_turno_min = 5 WHERE id=$FX; ALTER TABLE \"Campanha\" ENABLE TRIGGER trg_campanha_imutavel;" >/dev/null
 check "0133/C1: reaplicar a migration NAO zera campanha fechada depois da 0133 (idempotencia real: bloco so na 1a aplicacao)" "$(psql_relaxed -v ON_ERROR_STOP=1 -q -f - < "$HUB_DIR/migrations/0133_campanhas_parametrizacao.sql" 2>&1 | grep -c ERROR)|$(own "SELECT descarte_turno_min FROM \"Campanha\" WHERE id=$FX")" "0|5"
 check "0133/C1: o recalculo final da migration manteve o ranking das campanhas em andamento (ND5 = 9 linhas)" "$(own "SELECT count(*) FROM \"CampanhaRanking\" WHERE campanha_id=$ND5")" "9"
-check "0133: depois de reaplicar, os corpos vivos sao os da 0133 (lancar FIM_NO_PASSADO, gatilho com data_premio, nota com descarte, _q de 14 args recriada, 1)" "$(own "SELECT (pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ 'FIM_NO_PASSADO')::text||(pg_get_functiondef('hub_campanha_imutavel_trg()'::regprocedure) ~ '''data_premio''')::text||(pg_get_functiondef('hub_campanha_recalcular_interno(integer)'::regprocedure) ~ 'hub_campanha_turno_descartado')::text||(SELECT count(*) FROM pg_proc WHERE proname='hub_campanha_turnos_extrato_q' AND pronargs=14)::text")" "truetruetrue1"
+check "0133: depois de reaplicar, os corpos vivos sao os da 0133 (lancar FIM_NO_PASSADO SEM o '- 92' da 0135, gatilho com data_premio, nota com descarte, _q de 14 args recriada, 1)" "$(own "SELECT (pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ 'FIM_NO_PASSADO' AND pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) !~ 'hub_hoje_sp[(][)] - 92')::text||(pg_get_functiondef('hub_campanha_imutavel_trg()'::regprocedure) ~ '''data_premio''')::text||(pg_get_functiondef('hub_campanha_recalcular_interno(integer)'::regprocedure) ~ 'hub_campanha_turno_descartado')::text||(SELECT count(*) FROM pg_proc WHERE proname='hub_campanha_turnos_extrato_q' AND pronargs=14)::text")" "truetruetrue1"
 check "0133: reaplicar nao mexeu nos dados (ND5 ainda com 9 no ranking; P1 com a data $T9)" "$(own "SELECT (SELECT count(*) FROM \"CampanhaRanking\" WHERE campanha_id=$ND5)||'|'||(SELECT data_premio FROM \"Campanha\" WHERE id=$P1)")" "9|$T9"
 
 echo "--- 0134: desconsiderar o turno de um dia (todos os participantes) com a campanha em andamento ---"
@@ -1438,6 +1440,39 @@ check "0134 fechada: desconsiderar e reativar -> CAMPANHA_SITUACAO_INVALIDA; o r
 check "0134 fechada: o recalculo interno e ignorado (nao refaz com turnos)" "$(own "SELECT hub_campanha_recalcular_interno($NA)::text")" '{"ignorada": true}'
 echo "  CASCADE: excluir um rascunho leva as linhas junto (nao ha FK solta)"
 check "0134: a FK e ON DELETE CASCADE" "$(own "SELECT confdeltype FROM pg_constraint WHERE conrelid='\"CampanhaTurnoDesconsiderado\"'::regclass AND contype='f'")" "c"
+
+echo "--- 0135: lancar campanha cuja data final ja passou (ate 92 dias atras, inclusive) ---"
+# Empresa 9012 (cenario da 0134: dados 01..03/09/2027, 9 entregadores) com "hoje" = 04/09/2027. Reaplica a 0135 ANTES: as reaplicacoes
+# da 0133 acima trouxeram de volta o corpo antigo de hub_campanha_lancar (fim < hoje recusa).
+for i in 1 2; do
+  R9="$(psql_relaxed -v ON_ERROR_STOP=1 -q -f - < "$HUB_DIR/migrations/0135_campanhas_lancar_retroativa.sql" 2>&1 | grep -c ERROR)"
+  check "migration 0135 reaplicada ($i) sem erro (por cima do corpo antigo reintroduzido pela reaplicacao da 0133)" "$R9" "0"
+done
+check "0135: corpo vivo de lancar tem o limite '- 92' e o token FIM_NO_PASSADO; EXECUTE so para authenticated (nao PUBLIC)" "$(own "SELECT (pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ 'hub_hoje_sp[(][)] - 92')::text||(pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ 'FIM_NO_PASSADO')::text||has_function_privilege('authenticated','hub_campanha_lancar(integer)','EXECUTE')::text||has_function_privilege('public','hub_campanha_lancar(integer)','EXECUTE')::text")" "truetruetruefalse"
+if [ "${CAMP_NEG:-}" = retroativa ]; then   # controle negativo: lancar volta a recusar fim < hoje (corpo da 0133), depois da reaplicacao da 0135 acima
+  patch_fn 'hub_campanha_lancar(integer)' 's/hub_hoje_sp() - 92/hub_hoje_sp()/'
+  own "SELECT pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ 'data_fim < hub_hoje_sp[(][)] THEN'" | grep -q t || { echo "ABORTA: reversao retroativa nao esta no corpo vivo — controle OCO"; exit 1; }
+  own "SELECT pg_get_functiondef('hub_campanha_lancar(integer)'::regprocedure) ~ '- 92'" | grep -q f || { echo "ABORTA: o '- 92' ainda esta no corpo vivo — controle OCO"; exit 1; }
+  echo "NEG retroativa: lancar agora recusa fim < hoje, sem o '- 92' (conferido no corpo vivo)"
+fi
+hoje 2027-09-04
+RT1="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Retro fim ontem' 2027-09-01 2027-09-03)")"
+RT2="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Retro limite 92' 2027-06-01 2027-06-04)")"
+RT3="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Retro alem do limite' 2027-06-01 2027-06-03)")"
+check "0135: fim = hoje-1 lanca (sem erro) e a situacao vira 'apurando'" "$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_lancar($RT1);")")|$(own "SELECT hub_campanha_situacao(c) FROM \"Campanha\" c WHERE id=$RT1")" "|apurando"
+check "0135: o ranking nasce pronto na mesma transacao (9 linhas, dados_ate = ultimo dia com dado 03/09)" "$(own "SELECT (SELECT count(*) FROM \"CampanhaRanking\" WHERE campanha_id=$RT1)||'|'||dados_ate FROM \"Campanha\" WHERE id=$RT1")" "9|2027-09-03"
+check "0135: NAO fecha no lancamento (fechada_em nulo, nenhum vencedor)" "$(own "SELECT (fechada_em IS NULL)::text||'|'||(SELECT count(*) FROM \"CampanhaVencedor\" WHERE campanha_id=$RT1) FROM \"Campanha\" WHERE id=$RT1")" "true|0"
+check "0135: fim = hoje-92 (04/06) lanca (limite inclusivo)" "$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_lancar($RT2);")")|$(own "SELECT hub_campanha_situacao(c) FROM \"Campanha\" c WHERE id=$RT2")" "|apurando"
+check "0135: fim = hoje-93 (03/06) -> FIM_NO_PASSADO e a campanha segue rascunho" "$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_lancar($RT3);")")|$(own "SELECT hub_campanha_situacao(c) FROM \"Campanha\" c WHERE id=$RT3")" "FIM_NO_PASSADO|rascunho"
+check "0135: desconsiderar turno funciona em campanha apurando (Ana 4 -> 3 turnos, ranking recalculado)" "$(nrk $RT1 'Ana Param' | cut -d'|' -f1)|$(DESC $RT1 2027-09-02 'JANTAR 18H-22H' 'conferencia da retroativa' | jq -r '.alterada')|$(nrk $RT1 'Ana Param' | cut -d'|' -f1)" "4|true|3"
+check "0135: fechar antes de fim+3 (04/09) -> FECHAMENTO_ANTECIPADO" "$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_fechar($RT1);")")" "FECHAMENTO_ANTECIPADO"
+hoje 2027-09-06
+check "0135: hub_campanha_fechar em fim+3 (06/09) fecha e gera os vencedores (3 premiados)" "$(tok "$(rpc $ADM12 $E9012 9012 "SELECT hub_campanha_fechar($RT1);")")|$(own "SELECT (fechada_em IS NOT NULL)::text||'|'||(SELECT count(*) FROM \"CampanhaVencedor\" WHERE campanha_id=$RT1) FROM \"Campanha\" WHERE id=$RT1")" "|true|3"
+RT4="$(salvar $ADM12 $E9012 9012 NULL "$(NOTA_T 'Retro fecha sozinha' 2027-09-01 2027-09-03)")"
+rpc $ADM12 $E9012 9012 "SELECT hub_campanha_lancar($RT4);" >/dev/null
+check "0135: retroativa (nota sem categorias, fim = hoje-3 = 03/09, dado ate 03/09) lancada fica apurando, NAO fechada" "$(own "SELECT hub_campanha_situacao(c)||'|'||(fechada_em IS NULL)::text FROM \"Campanha\" c WHERE id=$RT4")" "apurando|true"
+rpc $ADM12 $E9012 9012 "SELECT hub_campanhas_recalcular_ativas(9012);" >/dev/null
+check "0135: o recalculo das ativas (a cada importacao) fecha a retroativa e gera os vencedores (3 premiados)" "$(own "SELECT (fechada_em IS NOT NULL)::text||'|'||(SELECT count(*) FROM \"CampanhaVencedor\" WHERE campanha_id=$RT4) FROM \"Campanha\" WHERE id=$RT4")" "true|3"
 
 echo "===================================================================="
 echo "CAMPANHAS-DB${CAMP_NEG:+ (controle negativo: $CAMP_NEG)}: PASS=$passes FAIL=$fails"

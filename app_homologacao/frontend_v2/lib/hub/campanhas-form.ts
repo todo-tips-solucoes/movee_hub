@@ -24,6 +24,8 @@ export const LIMITES = {
   nomeMax: 120,
   descricaoMax: 1000,
   duracaoMaxDias: 92,
+  /** Mesmo teto do banco (0135): lançar com o fim até 92 dias atrás, inclusive. */
+  fimPassadoMaxDias: 92,
   descarteMax: 60,
   /** Mesma folga do backend: data do prêmio até fim + 365 dias. */
   dataPremioFolgaDias: 365,
@@ -261,8 +263,8 @@ export function validarFormulario(f: FormularioCampanha, ctx: ContextoValidacao)
       e.dataFim = `A campanha pode durar no máximo ${LIMITES.duracaoMaxDias} dias (esta tem ${dur}).`;
     }
   }
-  if (ctx.paraLancar && !e.dataFim && f.dataFim < ctx.hoje) {
-    e.dataFim = 'Para lançar, o fim precisa ser hoje ou depois.';
+  if (ctx.paraLancar && !e.dataFim && diasEntre(f.dataFim, ctx.hoje) > LIMITES.fimPassadoMaxDias) {
+    e.dataFim = `Para lançar, o fim pode ser no máximo ${LIMITES.fimPassadoMaxDias} dias atrás.`;
   }
   if (f.dataPremio !== '') {
     if (!DATA_RE.test(f.dataPremio)) e.dataPremio = 'Data do prêmio inválida.';
