@@ -143,10 +143,14 @@ describe('validarFormulario', () => {
     expect(validarFormulario(valido({ dataInicio: '', dataFim: '' }), CTX).dataInicio).toBeDefined();
   });
 
-  it('lançar: início no passado é aceito (0133); só o fim no passado recusa, e só ao lançar', () => {
+  it('lançar: início no passado é aceito (0133); fim no passado vale até 92 dias atrás (0135), 93 recusa só ao lançar', () => {
     expect(validarFormulario(valido({ dataInicio: '2026-11-09' }), CTX).dataInicio).toBeUndefined();
-    const f = valido({ dataInicio: '2026-11-01', dataFim: '2026-11-09' });
-    expect(validarFormulario(f, CTX).dataFim).toMatch(/fim precisa ser hoje ou depois/);
+    // HOJE - 92 dias = 2026-08-10 (inclusivo); HOJE - 93 = 2026-08-09
+    const ok = valido({ dataInicio: '2026-08-01', dataFim: '2026-08-10' });
+    expect(validarFormulario(ok, CTX).dataFim).toBeUndefined();
+    expect(validarFormulario(valido({ dataInicio: '2026-11-01', dataFim: '2026-11-09' }), CTX).dataFim).toBeUndefined();
+    const f = valido({ dataInicio: '2026-08-01', dataFim: '2026-08-09' });
+    expect(validarFormulario(f, CTX).dataFim).toMatch(/no máximo 92 dias atrás/);
     expect(validarFormulario(f, { ...CTX, paraLancar: false }).dataFim).toBeUndefined();
     expect(validarFormulario(valido({ dataFim: HOJE }), CTX).dataFim).toBeUndefined();
   });

@@ -96,11 +96,20 @@ function Conteudo({ form, alcance, onLancar, onOpenChange }: Omit<Props, 'open'>
         </p>
       </div>
 
-      {form.dataInicio !== '' && form.dataInicio < hojeSP() && (
+      {form.dataFim !== '' && form.dataFim < hojeSP() ? (
         <p role="note" className="flex items-start gap-2 text-sm font-medium text-warning-strong">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          Esta campanha começou em {formatDiaMes(form.dataInicio)}. O ranking já considera os dias desde então.
+          Esta campanha já terminou em {formatDiaMes(form.dataFim)}. O ranking é calculado agora e ela fecha sozinha na
+          próxima importação de dados, quando os vencedores são definidos. Se ela deve aparecer no app do motorista, deixe
+          “Motoristas veem esta campanha no app” ligado antes de lançar.
         </p>
+      ) : (
+        form.dataInicio !== '' && form.dataInicio < hojeSP() && (
+          <p role="note" className="flex items-start gap-2 text-sm font-medium text-warning-strong">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            Esta campanha começou em {formatDiaMes(form.dataInicio)}. O ranking já considera os dias desde então.
+          </p>
+        )
       )}
 
       <dl className="flex max-h-[40vh] flex-col gap-2 overflow-y-auto">

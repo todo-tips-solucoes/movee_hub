@@ -111,6 +111,13 @@ describe('detalhe — Melhor extrato', () => {
     expect(screen.getByText(/mín\. 8 turnos válidos/)).toBeInTheDocument();
   });
 
+  it('extrato apurando com o fechamento (fim + 3) já passado: "fecha sozinha na próxima importação", sem data', async () => {
+    mockCampanha.mockResolvedValue(parseCampanhaDetalhe({ ...EXTRATO, situacao: 'apurando', dataInicio: '2020-01-01', dataFim: '2020-01-10' }));
+    render(<CampanhaDetalhePage />);
+    expect(await screen.findByText(/fecha sozinha na próxima importação/)).toBeInTheDocument();
+    expect(screen.queryByText(/fecha sozinha em/)).not.toBeInTheDocument();
+  });
+
   it('tabela do extrato: colunas, valor em R$, variação; sem aba "Abaixo do corte"', async () => {
     mockCampanha.mockResolvedValue(parseCampanhaDetalhe(EXTRATO));
     render(<CampanhaDetalhePage />);

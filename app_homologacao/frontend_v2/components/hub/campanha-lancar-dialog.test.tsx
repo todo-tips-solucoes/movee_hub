@@ -56,6 +56,12 @@ describe('CampanhaLancarDialog', () => {
     expect(screen.getByText(/Esta campanha começou em 05\/01\. O ranking já considera os dias desde então\./)).toBeInTheDocument();
   });
 
+  it('fim no passado (0135): aviso "já terminou" no lugar do aviso de início', () => {
+    abrir(undefined, { ...FORM, dataInicio: '2020-01-05', dataFim: '2020-01-20' });
+    expect(screen.getByText(/Esta campanha já terminou em 20\/01\. O ranking é calculado agora e ela fecha sozinha na próxima importação de dados, quando os vencedores são definidos\. Se ela deve aparecer no app do motorista, deixe “Motoristas veem esta campanha no app” ligado antes de lançar\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Esta campanha começou em/)).not.toBeInTheDocument();
+  });
+
   it('resumo lista o descarte e, na nota, as categorias escolhidas (R4)', () => {
     abrir(undefined, { ...FORM, descarteTurnoMin: 5, categorias: ['Bônus X', 'familia:promocao'] });
     expect(screen.getByText('Turnos de até 5 min sem corridas não contam')).toBeInTheDocument();

@@ -619,7 +619,7 @@ export default function CampanhaDetalhePage() {
   const sub = [
     `${formatDiaMes(c.dataInicio)} a ${formatDiaMes(c.dataFim)}`,
     c.situacao === 'em_andamento' ? `faltam ${dias} dias` : null,
-    c.tipo === 'extrato' && ativa && fechamentoExtrato(c.dataFim) ? `fecha sozinha em ${fechamentoExtrato(c.dataFim)}` : null,
+    c.tipo === 'extrato' && ativa && fechamentoExtrato(c.dataFim) ? (diasAte(hoje, c.dataFim) > 3 ? 'fecha sozinha na próxima importação' : `fecha sozinha em ${fechamentoExtrato(c.dataFim)}`) : null,
     c.dadosAte ? `dados até ${formatDiaMes(c.dadosAte)}` : null,
     c.fechadaEm ? `resultado final congelado em ${formatDataHora(c.fechadaEm)}` : null,
   ].filter(Boolean).join(' · ');

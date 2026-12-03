@@ -42,7 +42,7 @@ export const MENSAGENS_CAMPANHA: Record<string, string> = {
     'Esta entidade já tem 10 campanhas lançadas e não encerradas. Cancele ou aguarde o fim de uma delas para lançar outra.',
   PEDIDOS_SEM_COBERTURA:
     'Menos de 95% dos turnos deste público têm pedidos concluídos. Volte ao formulário e use peso 0 em Pedidos concluídos (ou amplie o público).',
-  FIM_NO_PASSADO: 'A campanha já terminou. Para lançar, o fim precisa ser hoje ou depois.',
+  FIM_NO_PASSADO: 'A campanha terminou há mais de 92 dias. Para lançar, o fim pode ser no máximo 92 dias atrás.',
   FAIXAS_SOBREPOSTAS: 'Há faixas de prêmio sobrepostas. Ajuste para que cada posição tenha um só prêmio.',
   PESOS_INVALIDOS: 'Os pesos precisam ser inteiros de 0 a 100, somar 100 e ter ao menos um indicador acima de 0.',
   CORTE_SEM_PESO: 'Há corte mínimo em um indicador com peso 0. Tire o corte ou dê peso ao indicador.',

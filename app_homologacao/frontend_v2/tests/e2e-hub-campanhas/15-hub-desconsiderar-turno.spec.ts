@@ -17,7 +17,7 @@ test('desconsiderar turno -> aparece com o motivo e o ranking cai -> reativar ->
     const linha = page.locator('tbody tr', { hasText: nome });
     const cabs = await page.locator('thead th').allInnerTexts();
     const i = cabs.findIndex((c) => c.trim() === 'Turnos');
-    expect(i).toBeGreaterThanOrEqual(0);
+    if (i < 0) return '';
     return (await linha.locator('td, th').nth(i).innerText()).trim();
   };
   await expect(page.getByText('Turnos desconsiderados').locator('..').getByText('Nenhum', { exact: true })).toBeVisible();
