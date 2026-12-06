@@ -51,6 +51,14 @@ const EXIGEM_AMBIENTE = new Set([
 const orfaos = existem.filter((f) => !listados.has(f) && !EXIGEM_AMBIENTE.has(f));
 const fantasmas = [...listados].filter((f) => !existem.includes(f));
 
+// A suíte do hub (`test:hub:unit`) também lista um a um. Todo `tests/hub-*`
+// da suíte unit precisa estar nela; o inverso não vale (ela inclui testes
+// sem o prefixo, como os de rotas do app motorista, de propósito).
+const scriptHub = require(path.join(RAIZ, 'package.json')).scripts['test:hub:unit'] || '';
+const listadosHub = new Set(scriptHub.match(/tests\/[A-Za-z0-9._-]+\.test\.js/g) || []);
+const foraDoHub = [...listados].filter((f) => f.startsWith('tests/hub-') && !listadosHub.has(f));
+const fantasmasHub = [...listadosHub].filter((f) => !existem.includes(f));
+
 let erro = false;
 if (orfaos.length) {
   erro = true;
@@ -65,5 +73,17 @@ if (fantasmas.length) {
   fantasmas.forEach((f) => console.error(`   ${f}`));
   console.error('');
 }
+if (foraDoHub.length) {
+  erro = true;
+  console.error(`\n${foraDoHub.length} teste(s) do hub na suite unit mas FORA do "test:hub:unit":`);
+  foraDoHub.forEach((f) => console.error(`   ${f}`));
+  console.error('\n  -> acrescente ao script "test:hub:unit" do package.json\n');
+}
+if (fantasmasHub.length) {
+  erro = true;
+  console.error(`\n${fantasmasHub.length} arquivo(s) listado(s) no "test:hub:unit" mas INEXISTENTE(s):`);
+  fantasmasHub.forEach((f) => console.error(`   ${f}`));
+  console.error('');
+}
 if (erro) process.exit(1);
-console.log(`ok: ${listados.size} na suite + ${EXIGEM_AMBIENTE.size} que exigem ambiente = ${existem.length} arquivos`);
+console.log(`ok: ${listados.size} na suite + ${EXIGEM_AMBIENTE.size} que exigem ambiente = ${existem.length} arquivos; ${listadosHub.size} no test:hub:unit`);
