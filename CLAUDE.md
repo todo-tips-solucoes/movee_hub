@@ -311,7 +311,8 @@ Justificativas (todas com incidente de origem):
   (2026-12-03), porque não era gate. Rodar de `app_homologacao/backend/`; exit 1 = registrar o
   arquivo no `package.json` (ou na lista de "exigem ambiente" do próprio script). Desde 2026-12-05
   ele é o `pretest` e o `pretest:hub:unit` do backend: `npm test` e `npm run test:hub:unit` abortam
-  antes da suíte se houver órfão (a conferência é contra a lista do `test`).
+  antes da suíte se houver órfão. Ele também exige que todo `tests/hub-*` do `test` esteja no
+  `test:hub:unit`, e acusa arquivo listado que não existe em qualquer das duas listas.
 - **`git add` explícito** — o repo tem untracked de longa data (`arquivos_complementares/`,
   backups, logs de E2E) que um `git add -A` arrastaria para o commit.
 - ⚠️ **`package-lock.json` é reescrito pelo container do Playwright** (npm de outra versão)
