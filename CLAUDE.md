@@ -288,7 +288,7 @@ falha real, não de boas práticas genéricas — a justificativa está ao lado.
 | # | Etapa | Regra |
 |---|-------|-------|
 | 0 | Branch | Nunca commitar na `main`. Branch `<tipo>/<escopo>-<slug>`. Autorização é **por etapa**: commitar, pushar/PR e deployar são três permissões distintas — uma não implica a seguinte. |
-| 1 | Gates | Todos verdes e relatados **com números**: `tsc --noEmit` · suíte unit · `next build` (se tocou frontend) · detector impeccable 0 achados (se tocou UI) · E2E do hub (se tocou o hub) · lint comparado com a **baseline** (erro pré-existente não bloqueia; erro novo bloqueia). |
+| 1 | Gates | Todos verdes e relatados **com números**: `tsc --noEmit` · suíte unit · **`node scripts/checar-testes-orfaos.js` exit 0** (se tocou `tests/` ou o `package.json` do backend) · `next build` (se tocou frontend) · detector impeccable 0 achados (se tocou UI) · E2E do hub (se tocou o hub) · lint comparado com a **baseline** (erro pré-existente não bloqueia; erro novo bloqueia). |
 | 1b | **Revisão adversarial** | Entrega grande feita por agente passa por revisão **independente sobre o diff**, antes do PR. Gates verdes **não** substituem: em `corrigir-valor` 16 ondas verdes deixaram 3 bloqueantes, e em `repasse-gera-movimento` outras 16 deixaram 2. **Medir cada achado antes de aceitar** — na mesma rodada, 7 dos 16 achados dos revisores não procediam, e 2 eram dívida já declarada. Aceitar a lista inteira gera retrabalho e defeito novo. |
 | 2 | Staging | `git status` lido arquivo a arquivo. `git add` **sempre por caminho explícito** — nunca `git add -A`/`.`. |
 | 3 | Commit | O quê, **por quê**, o que foi verificado, o que ficou de fora. Correção alheia ao escopo vai declarada no corpo, nunca escondida. Trailers de praxe (ver Governança). |
@@ -305,6 +305,11 @@ Justificativas (todas com incidente de origem):
   partido de código diferente do que o cliente usa.
 - **Tag com `sha7`** — sem ela, provar de qual código veio a imagem exige comparar
   `git rev-parse HEAD^{tree}` na mão.
+- **Verificador de órfãos** — os scripts `test`/`test:hub:unit` do backend listam os testes
+  **um a um**; teste novo não registrado nunca roda e a suíte segue verde. O verificador existia
+  desde 2026-09-05 e mesmo assim 3 testes (PRs #301, #330, #339) ficaram fora até o PR #348
+  (2026-12-03), porque não era gate. Rodar de `app_homologacao/backend/`; exit 1 = registrar o
+  arquivo no `package.json` (ou na lista de "exigem ambiente" do próprio script).
 - **`git add` explícito** — o repo tem untracked de longa data (`arquivos_complementares/`,
   backups, logs de E2E) que um `git add -A` arrastaria para o commit.
 - ⚠️ **`package-lock.json` é reescrito pelo container do Playwright** (npm de outra versão)
