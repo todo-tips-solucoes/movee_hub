@@ -310,8 +310,8 @@ Justificativas (todas com incidente de origem):
   desde 2026-09-05 e mesmo assim 3 testes (PRs #301, #330, #339) ficaram fora até o PR #348
   (2026-12-03), porque não era gate. Rodar de `app_homologacao/backend/`; exit 1 = registrar o
   arquivo no `package.json` (ou na lista de "exigem ambiente" do próprio script). Desde 2026-12-05
-  ele é o `pretest` do backend: `npm test` aborta antes da suíte se houver órfão (`npm run
-  test:hub:unit` **não** dispara o `pretest`).
+  ele é o `pretest` e o `pretest:hub:unit` do backend: `npm test` e `npm run test:hub:unit` abortam
+  antes da suíte se houver órfão (a conferência é contra a lista do `test`).
 - **`git add` explícito** — o repo tem untracked de longa data (`arquivos_complementares/`,
   backups, logs de E2E) que um `git add -A` arrastaria para o commit.
 - ⚠️ **`package-lock.json` é reescrito pelo container do Playwright** (npm de outra versão)
