@@ -219,9 +219,9 @@ Ref: spec US4, FR-008; plan §CSS (mapa protótipo → âncora); `CSSDOC/referen
 
 ### 8.1 Driver de integração `T/hub-chat-motorista-integration.sh` `[C]`
 
-- [ ] 8.1.1 Copiar a estrutura de `T/hub-motorista-360-integration-homolog.sh` (sobe `hub-test-*` com backend e frontend_v2, `CMV_EMPRESA_TOKEN` de teste gerado no próprio script, `CMV_API_BASE_URL` vazio → worker e tela desligados).
-- [ ] 8.1.2 Casos: aviso assinado com a fixture de 5.1.3 enviado **pelo proxy do frontend_v2** (`/api/v1/integracoes/cmv/webhook`) → `200 push` para uma conta semeada com o telefone do `sender` e 1 `AvisoEntrega`/`NotificacaoMotorista`; mesmo aviso de novo → `repetido`; assinatura com 1 byte alterado → 401 e 0 linha nova em `CmvWebhookEvento`; `fromMe:false` → `registrado`; `GET /api/v1/hub/chat-app` sem CMV → 503 `CMV_DESLIGADO`; varredura do log do backend do teste: nenhuma ocorrência de `TOKEN-FALSO`, do telefone nem do CPF semeado.
-- [ ] 8.1.3 Saída resumida em `EV/integracao.md`.
+- [x] 8.1.1 Copiar a estrutura de `T/hub-motorista-360-integration-homolog.sh` (sobe `hub-test-*` com backend e frontend_v2, `CMV_EMPRESA_TOKEN` de teste gerado no próprio script, `CMV_API_BASE_URL` vazio → worker e tela desligados).
+- [x] 8.1.2 Casos: aviso assinado com a fixture de 5.1.3 enviado **pelo proxy do frontend_v2** (`/api/v1/integracoes/cmv/webhook`) → `200 push` para uma conta semeada com o telefone do `sender` e 1 `AvisoEntrega`/`NotificacaoMotorista`; mesmo aviso de novo → `repetido`; assinatura com 1 byte alterado → 401 e 0 linha nova em `CmvWebhookEvento`; `fromMe:false` → `registrado`; `GET /api/v1/hub/chat-app` sem CMV → 503 `CMV_DESLIGADO`; varredura do log do backend do teste: nenhuma ocorrência de `TOKEN-FALSO`, do telefone nem do CPF semeado.
+- [x] 8.1.3 Saída resumida em `EV/integracao.md`.
 
 ### 8.2 E2E de navegador `[A]`
 
