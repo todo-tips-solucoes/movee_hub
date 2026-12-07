@@ -205,6 +205,16 @@ Ref: spec US4, FR-008; plan §CSS (mapa protótipo → âncora); `CSSDOC/referen
 
 ---
 
+## FASE D1 - Link do push abre o chat (dec-051)
+
+- [x] D1.a `M/app/(app)/chat/page.tsx`: redireciona (`window.location.replace`) para `urlChatExterno(NEXT_PUBLIC_CHAT_EXTERNO_URL)`; sem URL → estado vazio com link para `/movimento`. A decisão vive em `urlChatExterno` (já testada em `chat-externo.test.ts`); o M não tem vitest/jsdom (usa `node --test`).
+- [x] D1.b Migration 0136: `notificacaomotorista_link_chk` recriada (padrão 0127) com `'/chat'`; `hub_cmv_webhook_registrar` grava `link='/chat'`, corpo "A equipe da Movee respondeu. Abra o chat para ver.". Allowlists do backend (`LINK_ALLOWLIST_FIXO`) e do app (`notificacao-link.ts` + teste) ganharam `/chat`.
+- [x] D1.c Conferido: `lib/hub-push-worker.js` NÃO copia `link` (payload = `{avisoId,titulo,corpo}`) e o `sw.ts` NÃO lê `data.url` do payload (abre `/avisos/<id>` fixo). Com `sw.ts` intocável, o toque no push do SO continua em `/avisos/<id>`; a lista de notificações do app já navega a `/chat`. **DECISAO-PENDENTE:** honrar o link no push exige mexer no `sw.ts` e no worker (decisão 18 do PLANO previa "ajuste no service worker"; a ordem da dec-051 diz que o `sw.ts` não muda).
+- [x] D1.d `hub-chat-motorista-db.sh`: link `/chat` gravado e aceito; `/chat/1`, `/admin` e URL externa recusados; controle negativo (allowlist sem `/chat` recusa `/chat`) com guarda anti-oco e restauração conferida. 77 PASS / 0 FAIL.
+- [x] D1.e spec (§Textos, D1), research R10, plan (§D1) e quickstart atualizados.
+
+---
+
 ## FASE 8 - Integracao e E2E
 
 ### 8.1 Driver de integração `T/hub-chat-motorista-integration.sh` `[C]`

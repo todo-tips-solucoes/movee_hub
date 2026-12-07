@@ -15,6 +15,7 @@ test('linkPermitido: aceita cada rota da allowlist', () => {
   assert.equal(linkPermitido('/avisos/45'), '/avisos/45');
   assert.equal(linkPermitido('/repasse'), '/repasse');
   assert.equal(linkPermitido('/campanhas/12'), '/campanhas/12');
+  assert.equal(linkPermitido('/chat'), '/chat');
 });
 
 test('linkPermitido: recusa null/undefined/vazio', () => {
@@ -30,4 +31,6 @@ test('linkPermitido: recusa rota fora da allowlist (defesa em profundidade)', ()
   assert.equal(linkPermitido('/avisos/'), null);
   assert.equal(linkPermitido('/campanhas/abc'), null);
   assert.equal(linkPermitido('/campanhas/'), null);
+  assert.equal(linkPermitido('/chat/1'), null);
+  assert.equal(linkPermitido('/chats'), null);
 });

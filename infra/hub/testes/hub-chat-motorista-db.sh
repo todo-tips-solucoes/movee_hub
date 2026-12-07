@@ -216,6 +216,24 @@ check "webhook: claim do worker NAO vale para o webhook" "$(tok "$(wk "SELECT hu
 check "webhook: 1o eventoId -> push" "$(wh "SELECT hub_cmv_webhook_registrar('ev-1', ARRAY['5541999990011','554199990011'], true);")" "push"
 check "webhook: mesmo eventoId de novo -> repetido" "$(wh "SELECT hub_cmv_webhook_registrar('ev-1', ARRAY['5541999990011'], true);")" "repetido"
 check "webhook: 1 Aviso e 1 NotificacaoMotorista com o texto do push" "$(own "SELECT (SELECT count(*) FROM \"Aviso\")-$AV0")|$(own "SELECT titulo FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A' ORDER BY id DESC LIMIT 1")" "1|Nova resposta no chat"
+# ---- D1: link '/chat' (allowlist de NotificacaoMotorista.link) ----
+NID="$(own "SELECT id FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A' ORDER BY id DESC LIMIT 1")"
+check "push: NotificacaoMotorista.link = /chat" "$(own "SELECT link FROM \"NotificacaoMotorista\" WHERE id=$NID")" "/chat"
+LNK() { tok "$(own "UPDATE \"NotificacaoMotorista\" SET link='$1' WHERE id=$NID" 2>&1 || true)"; }
+check "link: /chat aceito pela allowlist" "$(LNK '/chat')" ""
+check "link: /chat/1 recusado (so o caminho exato)" "$(LNK '/chat/1')" 'violates check constraint "notificacaomotorista_link_chk"'
+check "link: /admin recusado" "$(LNK '/admin')" 'violates check constraint "notificacaomotorista_link_chk"'
+check "link: https externo recusado" "$(LNK 'https://evil.example/chat')" 'violates check constraint "notificacaomotorista_link_chk"'
+# controle negativo (so neste stack efemero), guarda anti-oco: sem '/chat' na allowlist o '/chat' TEM de ser recusado
+CHK_DEF="$(own "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='notificacaomotorista_link_chk'")"
+own "ALTER TABLE \"NotificacaoMotorista\" DROP CONSTRAINT notificacaomotorista_link_chk; ALTER TABLE \"NotificacaoMotorista\" ADD CONSTRAINT notificacaomotorista_link_chk CHECK (link IS NULL OR link IN ('/adiantamento','/conta-bancaria','/repasse') OR link ~ '^/adiantamento/[0-9]+\$' OR link ~ '^/avisos/[0-9]+\$' OR link ~ '^/campanhas/[0-9]+\$') NOT VALID" >/dev/null 2>&1
+if own "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='notificacaomotorista_link_chk'" | grep -q "'/chat'"; then
+  echo "FAIL: controle negativo do link nao aplicou (guarda anti-oco)"; fails=$((fails + 1))
+else
+  check "controle negativo: sem /chat na allowlist, /chat e recusado" "$(LNK '/chat')" 'violates check constraint "notificacaomotorista_link_chk"'
+fi
+own "ALTER TABLE \"NotificacaoMotorista\" DROP CONSTRAINT notificacaomotorista_link_chk; ALTER TABLE \"NotificacaoMotorista\" ADD CONSTRAINT notificacaomotorista_link_chk CHECK ($(printf '%s' "$CHK_DEF" | sed -e 's/^CHECK (//' -e 's/)$//'))" >/dev/null 2>&1
+check "controle negativo: allowlist restaurada (igual a antes)" "$(own "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='notificacaomotorista_link_chk'")" "$CHK_DEF"
 check "webhook: p_push=false -> registrado e 0 Aviso novo" "$(wh "SELECT hub_cmv_webhook_registrar('ev-2', ARRAY['5541999990011'], false);")|$(own "SELECT (SELECT count(*) FROM \"Aviso\")-$AV0")" "registrado|1"
 check "webhook: 2o push da mesma conta em < 2 min (outro eventoId) -> cooldown" "$(wh "SELECT hub_cmv_webhook_registrar('ev-3', ARRAY['5541999990011'], true);")" "cooldown"
 check "webhook: telefone de 2 contas -> ambiguo e push_ambiguo+1" "$(wh "SELECT hub_cmv_webhook_registrar('ev-4', ARRAY['5541999990007'], true);")|$(own "SELECT push_ambiguo FROM \"CmvSyncControle\"")" "ambiguo|1"

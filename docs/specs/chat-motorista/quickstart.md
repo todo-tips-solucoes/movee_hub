@@ -26,3 +26,5 @@ e cabeçalho `x-assinatura-conexao: sha256=<hex>` — é o que o driver de integ
 | P4 | Colar `infra/cmv/chat-externo-app-motorista.css` no campo "CSS do Chat Externo" (não no "CSS desta empresa"); conferir entrada `e=` e conversa `h=` no celular (L6/D4). |
 | P5 | Migration `0136` no `hub_homolog` (pg_dump antes) e deploy backend + frontend_v2 + frontend_motorista com `service update --image`; anotar rollback; prova de bundle. Inserir `ModuloEntidade` do `chat_app` para a entidade Movee. |
 | P6 | `SELECT hub_cmv_contato_carga_inicial();` e acompanhar no painel. |
+
+> D1: na P3 conferir também o toque no push no celular — hoje abre `/avisos/<id>` (o `sw.ts` ignora o link); a lista de notificações do app já navega a `/chat`.

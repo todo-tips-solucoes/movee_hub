@@ -110,7 +110,7 @@ Alternativo — F2).
 | Card do app — título | Fale com a Movee |
 | Card do app — subtítulo | Converse com as equipes da Movee (D2) |
 | Push — título | Nova resposta no chat |
-| Push — corpo | A equipe da Movee respondeu. Toque em "Fale com a Movee" na tela inicial para ver. (D1) |
+| Push — corpo | A equipe da Movee respondeu. Abra o chat para ver. (D1 resolvido: `link='/chat'`) |
 | Hub — título da tela | Chat do app |
 | Hub — rótulo da saudação | Saudação ao abrir a conversa |
 | Hub — CMV recusou | O Chat Master Veloz recusou a alteração. Nada foi gravado. |
@@ -133,7 +133,7 @@ Alternativo — F2).
 
 ## DECISAO-PENDENTE (produto — não decididas; o plano usa o padrão indicado até o operador responder)
 
-- **D1** Toque no push abre o detalhe do aviso (padrão, zero código no service worker) **ou** abre direto o chat (mexe em `sw.ts`, worker de push e 3 allowlists de link)? Texto do corpo do push.
+- **D1 (resolvido, dec-051: o push grava `link='/chat'`; o app tem `/chat`, que redireciona ao Chat Externo; ver ponto aberto do `sw.ts` em tasks D1)** Toque no push abre o detalhe do aviso (padrão, zero código no service worker) **ou** abre direto o chat (mexe em `sw.ts`, worker de push e 3 allowlists de link)? Texto do corpo do push.
 - **D2** Subtítulo do card.
 - **D3** Telefone de mais de uma conta: sem push (padrão) ou push para todas?
 - **D4** Se a tela de entrada `e=` não tiver `data-canal-estado` (L6), aceitar escopo `.custom-css-chat-app .custom-css-chat-entrada` sem o atributo só para o cartão de entrada?

@@ -12,7 +12,7 @@
 -- SECURITY DEFINER abaixo tocam nelas.
 --
 -- ROLLBACK: DROP dos 3 gatilhos e das funcoes hub_cmv_*/hub_chat_app_*, DROP das 4 tabelas, DELETE do modulo
--- 'chat_app' (Permissao/PapelPermissao/Modulo). Nenhum dado de outra feature depende deles.
+-- 'chat_app' (Permissao/PapelPermissao/Modulo); recriar notificacaomotorista_link_chk como na 0127 (sem '/chat'). Nenhum dado de outra feature depende deles.
 
 -- ═══════════════════════════════════════════════════════════════════════
 -- 1. Claims dos dois processos internos (padrao hub_jwt_push_worker, 0061)
@@ -372,6 +372,16 @@ $$;
 -- 5. Webhook: dedupe por eventoId + push "Nova resposta no chat"
 -- ═══════════════════════════════════════════════════════════════════════
 
+-- D1: o push do chat leva o motorista a '/chat' (app redireciona ao Chat Externo). Recria a allowlist da 0127 + '/chat'.
+ALTER TABLE "NotificacaoMotorista" DROP CONSTRAINT IF EXISTS notificacaomotorista_link_chk;
+ALTER TABLE "NotificacaoMotorista" ADD CONSTRAINT notificacaomotorista_link_chk CHECK (
+    link IS NULL
+    OR link IN ('/adiantamento', '/conta-bancaria', '/repasse', '/chat')
+    OR link ~ '^/adiantamento/[0-9]+$'
+    OR link ~ '^/avisos/[0-9]+$'
+    OR link ~ '^/campanhas/[0-9]+$'
+);
+
 -- Retorna: repetido | registrado | sem_vinculo | ambiguo | cooldown | push.
 CREATE OR REPLACE FUNCTION hub_cmv_webhook_registrar(p_evento_id text, p_telefones text[], p_push boolean)
 RETURNS text
@@ -430,8 +440,8 @@ BEGIN
     PERFORM hub_notificacao_enfileirar(
         v_empresa, 'individual', ARRAY[v_ent], ARRAY[v_cnpj], 'sistema',
         'Nova resposta no chat',
-        'A equipe da Movee respondeu. Toque em "Fale com a Movee" na tela inicial para ver.',
-        NULL);
+        'A equipe da Movee respondeu. Abra o chat para ver.',
+        '/chat');
     RETURN 'push';
 END;
 $$;

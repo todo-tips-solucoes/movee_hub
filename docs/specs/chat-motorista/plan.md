@@ -71,6 +71,10 @@ na mesma regra (tema escuro não documentado — F4); `!important` só se a conf
 mostrar que não venceu; nenhum `.Mui*`/`.jss*`; sem `out`/`in` (F5). Cabeçalho do arquivo: onde colar
 (F1), versão do catálogo (WS-30.388.0), como desfazer (apagar entre marcadores), o que não foi testado.
 
+## D1 — link do push (dec-051)
+
+O push grava `NotificacaoMotorista.link='/chat'` (allowlist em 3 camadas: CHECK da 0136, `linkPermitidoOuNulo`, `notificacao-link.ts`); o app tem `app/(app)/chat/page.tsx`, que redireciona ao Chat Externo (`lib/chat-externo.ts`) ou mostra estado vazio com link para `/movimento`. **Ponto aberto:** o `sw.ts` abre sempre `/avisos/<id>` e o worker de push não envia `link` no payload; o toque na notificação do SO só chega a `/chat` se o `sw.ts` passar a honrar um `url` do payload (DECISAO-PENDENTE).
+
 ## Segurança (guardas com controle negativo — tasks FASE 8)
 
 | ID | Onde | O que derruba se removida |
