@@ -115,10 +115,16 @@ banco do hub: ContaMotorista ──gatilho──▶ fila CmvContatoFila ──wo
 9. **Monitoração:** painel no hub (contas na fila, com erro, CPF pendente), registros sem dados pessoais
    e alerta por e-mail quando contas ficam com erro ou o webhook para de chegar (SMTP 587 já existe).
 10. **Acessibilidade:** WCAG 2.1 AA, o nível já medido nas rodadas de qualidade do hub.
-11. **Tipo de conexão no CMV:** ainda não verificável. O plano tem os módulos `useCHATEXTERNO`,
-    `useWEBCHAT` e `useExternalApi` ligados, mas nem o MCP nem fontes públicas descrevem o que cada um
-    expõe. Requisito: canal de API que deixe o app usar a tela própria aprovada (não um widget com o
-    visual do CMV). Confirmar com a documentação do CMV.
+11. **Tipo de conexão no CMV (decidido 2026-12-07, com a documentação oficial — skill `cmv-api`):**
+    **Chat Externo**, conexão "App Motorista". A documentação mostra que o Chat Externo e o WebChat
+    são telas da própria plataforma: a API deles só envia para o cliente, e criar ticket por API no
+    Chat Externo é recusado (`ERR_CHAT_EXTERNO_SO_PELA_PAGINA`).
+12. **API do lado do cliente (decisão do operador, 2026-12-07):** o Chat Master Veloz ganha uma
+    chamada servidor a servidor para o backend entregar a mensagem e a foto do motorista num setor,
+    com contato por `externalId`, idempotência e webhook assinado. Contrato proposto em
+    [`CONTRATO-API-CMV-CLIENTE.md`](CONTRATO-API-CMV-CLIENTE.md). Mantém a tela aprovada e tira o
+    telefone digitado (não verificado) do caminho. A FASE 10 do backlog depende dessa entrega; o resto
+    segue contra o simulador.
 
 ## Execução agêntica (depois do sim)
 
