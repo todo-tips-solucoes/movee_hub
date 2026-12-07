@@ -69,9 +69,9 @@ desenho**; se algo contradizer o código vivo, pare e registre Decisão. Abrevia
 
 ### 1.5 Reverter `lib/imagem.js` (sem consumidor no escopo novo — research R15) `[M]`
 
-- [ ] 1.5.1 Restaurar em `B/lib/campanha-dto.js` as funções `detectarImagem` e `enviarFoto` exatamente como estavam em `ca5e4fa` (`git show ca5e4fa:app_homologacao/backend/lib/campanha-dto.js`), removendo o `require('./imagem')` e os reexports-envelope. Aceite: `git diff ca5e4fa -- B/lib/campanha-dto.js` vazio.
-- [ ] 1.5.2 `git rm B/lib/imagem.js B/tests/hub-imagem-unit.test.js`; tirar `tests/hub-imagem-unit.test.js` de `scripts.test` e `scripts.test:hub:unit` em `B/package.json`. Aceite: `grep -rn "lib/imagem\|hub-imagem-unit" B --include=*.js --include=*.json` vazio (fora de `node_modules`).
-- [ ] 1.5.3 `cd …/B && npm test`: 0 falhas; total = baseline 2406 + testes de `hub-rota`/`hub-postgrest-jwt` da FASE 1 (anotar o número em `EV/gates.md`). Commit `revert(hub): desfaz extração de lib/imagem (sem consumidor)`.
+- [x] 1.5.1 Restaurar em `B/lib/campanha-dto.js` as funções `detectarImagem` e `enviarFoto` exatamente como estavam em `ca5e4fa` (`git show ca5e4fa:app_homologacao/backend/lib/campanha-dto.js`), removendo o `require('./imagem')` e os reexports-envelope. Aceite: `git diff ca5e4fa -- B/lib/campanha-dto.js` vazio.
+- [x] 1.5.2 `git rm B/lib/imagem.js B/tests/hub-imagem-unit.test.js`; tirar `tests/hub-imagem-unit.test.js` de `scripts.test` e `scripts.test:hub:unit` em `B/package.json`. Aceite: `grep -rn "lib/imagem\|hub-imagem-unit" B --include=*.js --include=*.json` vazio (fora de `node_modules`).
+- [x] 1.5.3 `cd …/B && npm test`: 0 falhas; total = baseline 2406 + testes de `hub-rota`/`hub-postgrest-jwt` da FASE 1 (anotar o número em `EV/gates.md`). Commit `revert(hub): desfaz extração de lib/imagem (sem consumidor)`.
 
 ---
 
