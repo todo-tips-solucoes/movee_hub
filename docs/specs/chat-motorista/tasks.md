@@ -149,23 +149,23 @@ Ref: data-model.md §Funções; research R2, R3, R5; spec FR-004, FR-005, FR-007
 
 Ref: contracts/cmv-webhook.md (integral)
 
-- [ ] 5.1.1 Router com `express.raw({ type: 'application/json', limit: '1mb' })` e `rateLimit` (600/min por IP, padrão de `B/server.js:14`); montar em `B/server.js` como `app.use('/api/v1/integracoes/cmv/webhook', …)` **antes** de `app.use(express.json())` (~linha 233). Conferir no `V/app/api/[...path]/route.ts` que `/v1/*` chega ao backend com o prefixo certo em produção (`HUB_BACKEND_URL`/`BACKEND_URL`); se não chegar, pare e registre Decisão.
-- [ ] 5.1.2 Sequência 1–5 do contrato; a linha `if (!assinaturaConfere(...)) return res.status(401)…` leva `// guarda:G-WEBHOOK-AUTH`; RPC com JWT `generateHubPostgrestJWT({ cmvWebhook: true })`; o objeto parseado não sai da função; log só `[cmv-webhook] resultado=<r>`.
-- [ ] 5.1.3 Fixture `B/tests/fixtures/cmv-aviso-resposta-atendente.json` = exemplo `from_internal` de `API/api/webhooks-da-conexao.md` com `fromMe:true`, `mensagem.fromMe:true`, `mensagem.userId:5`, `token_origin:"TOKEN-FALSO"`. `B/tests/hub-cmv-webhook-unit.test.js` com os casos de contracts/cmv-webhook.md §Testes + chave ausente → 503 + JSON inválido assinado → 400 + `eventoId` ausente → `ignorado` sem RPC. Registrar em `test` e `test:hub:unit`.
+- [x] 5.1.1 Router com `express.raw({ type: 'application/json', limit: '1mb' })` e `rateLimit` (600/min por IP, padrão de `B/server.js:14`); montar em `B/server.js` como `app.use('/api/v1/integracoes/cmv/webhook', …)` **antes** de `app.use(express.json())` (~linha 233). Conferir no `V/app/api/[...path]/route.ts` que `/v1/*` chega ao backend com o prefixo certo em produção (`HUB_BACKEND_URL`/`BACKEND_URL`); se não chegar, pare e registre Decisão.
+- [x] 5.1.2 Sequência 1–5 do contrato; a linha `if (!assinaturaConfere(...)) return res.status(401)…` leva `// guarda:G-WEBHOOK-AUTH`; RPC com JWT `generateHubPostgrestJWT({ cmvWebhook: true })`; o objeto parseado não sai da função; log só `[cmv-webhook] resultado=<r>`.
+- [x] 5.1.3 Fixture `B/tests/fixtures/cmv-aviso-resposta-atendente.json` = exemplo `from_internal` de `API/api/webhooks-da-conexao.md` com `fromMe:true`, `mensagem.fromMe:true`, `mensagem.userId:5`, `token_origin:"TOKEN-FALSO"`. `B/tests/hub-cmv-webhook-unit.test.js` com os casos de contracts/cmv-webhook.md §Testes + chave ausente → 503 + JSON inválido assinado → 400 + `eventoId` ausente → `ignorado` sem RPC. Registrar em `test` e `test:hub:unit`.
 
 ### 5.2 `B/routes/hub-chat-app.js` `[A]`
 
 Ref: contracts/hub-chat-app.md (integral)
 
-- [ ] 5.2.1 Router com `criarRota({ modulo: 'chat_app', limiteEscrita, exigirGrupoMovee: true })` de `B/lib/hub-rota.js`; `GET /` e `PUT /` com permissão `chat_app.configurar`; montar em `B/server.js` como `app.use('/api/v1/hub/chat-app', …)` junto de `/api/v1/hub/campanhas` (~linha 2848).
-- [ ] 5.2.2 `GET` conforme contrato (junta `listarSetores` + `hub_chat_app_config` + `hub_cmv_saude`; CMV fora → `cmvDisponivel:false`; desligado → 503).
-- [ ] 5.2.3 `PUT` conforme contrato: validação; cada id em `listarSetores()` atual (`// guarda:G-SETOR`); `atualizarConexao` → `hub_chat_app_config_salvar` → `registrarAuditoria` (`B/lib/hub-auditoria.js`, ação `chat_app.setores`); recusa do CMV → 502 sem gravar.
-- [ ] 5.2.4 `B/tests/hub-chat-app-rotas-unit.test.js` (stubs de `req/res`, cliente e rpc falsos): GET feliz, CMV fora, desligado; PUT feliz grava e audita na ordem; id desconhecido → 400 sem chamar o CMV; saudação vazia → 400; CMV recusa → 502 sem `config_salvar` nem auditoria; sem permissão/fora do grupo → 403 (via `criarRota`). Registrar em `test` e `test:hub:unit`.
+- [x] 5.2.1 Router com `criarRota({ modulo: 'chat_app', limiteEscrita, exigirGrupoMovee: true })` de `B/lib/hub-rota.js`; `GET /` e `PUT /` com permissão `chat_app.configurar`; montar em `B/server.js` como `app.use('/api/v1/hub/chat-app', …)` junto de `/api/v1/hub/campanhas` (~linha 2848).
+- [x] 5.2.2 `GET` conforme contrato (junta `listarSetores` + `hub_chat_app_config` + `hub_cmv_saude`; CMV fora → `cmvDisponivel:false`; desligado → 503).
+- [x] 5.2.3 `PUT` conforme contrato: validação; cada id em `listarSetores()` atual (`// guarda:G-SETOR`); `atualizarConexao` → `hub_chat_app_config_salvar` → `registrarAuditoria` (`B/lib/hub-auditoria.js`, ação `chat_app.setores`); recusa do CMV → 502 sem gravar.
+- [x] 5.2.4 `B/tests/hub-chat-app-rotas-unit.test.js` (stubs de `req/res`, cliente e rpc falsos): GET feliz, CMV fora, desligado; PUT feliz grava e audita na ordem; id desconhecido → 400 sem chamar o CMV; saudação vazia → 400; CMV recusa → 502 sem `config_salvar` nem auditoria; sem permissão/fora do grupo → 403 (via `criarRota`). Registrar em `test` e `test:hub:unit`.
 
 ### 5.3 Configuração documentada `[A]`
 
-- [ ] 5.3.1 Acrescentar as variáveis de contracts/cmv-api.md §Configuração (valores vazios, comentário de uso, "segredo — só na config do serviço") ao exemplo de env do backend do hub (`infra/hub/.env.hub.*.example`; se o backend legado tiver exemplo próprio, também). Aceite: nenhum valor real.
-- [ ] 5.3.2 `cd …/B && npm test` (0 falhas, verificador de órfãos verde); commit `feat(chat-motorista): webhook do CMV e tela Chat do app (backend)`.
+- [x] 5.3.1 Acrescentar as variáveis de contracts/cmv-api.md §Configuração (valores vazios, comentário de uso, "segredo — só na config do serviço") ao exemplo de env do backend do hub (`infra/hub/.env.hub.*.example`; se o backend legado tiver exemplo próprio, também). Aceite: nenhum valor real.
+- [x] 5.3.2 `cd …/B && npm test` (0 falhas, verificador de órfãos verde); commit `feat(chat-motorista): webhook do CMV e tela Chat do app (backend)`.
 
 ---
 
@@ -249,8 +249,8 @@ pergunta e encerra a onda; ninguém executa por conta própria.
 
 ### 10.1 CMV: conexão, webhook e Token da Empresa `[C]`
 
-- [ ] 10.1.1 P1 — (2026-12-07: conexão "App Motoristas" id 161, `externalchat_inc`, 5 setores, sem saudação e token da CONEXÃO já criados pelo operador; falta confirmar página de entrada, desligar "Prefiro não informar meu telefone" e informar o link `e=`) criar a conexão Chat Externo "App Motorista" (token, página de entrada, sem "Prefiro não informar meu telefone"); informar o link `e=`.
-- [ ] 10.1.2 P2 — (2026-12-07: Token da Empresa AINDA NÃO gerado; sem ele não há HMAC do webhook) gerar o Token da Empresa (conferir antes que nenhuma integração depende do atual — F14) e cadastrar o webhook da conexão com a URL de contracts/cmv-webhook.md.
+- [ ] 10.1.1 P1 — (2026-12-07: conexão "App Motoristas" id 161, `externalchat_inc`, 5 setores, sem saudação e token da CONEXÃO já criados pelo operador — o token salvo na conexão 161 é o TOKEN DA CONEXÃO (salvo e válido; vai em `CMV_CHAT_TOKEN`, não é o HMAC); falta confirmar página de entrada, desligar "Prefiro não informar meu telefone" e informar o link `e=`) criar a conexão Chat Externo "App Motorista" (token, página de entrada, sem "Prefiro não informar meu telefone"); informar o link `e=`.
+- [ ] 10.1.2 P2 — (2026-12-07: Token da Empresa AINDA NÃO gerado; sem ele não há HMAC do webhook) gerar o Token da Empresa (conferir antes que nenhuma integração depende do atual — F14) — **inferência do Opus (2026-12-07, a confirmar pelo operador aqui):** o envio em massa da Movee usa token de CONEXÃO (`sendTextPRO` sem `whatsappId`/`connectionId`; a doc só exige conexão informada com o Token da Empresa), então gerar o Token da Empresa não deve afetar o envio em massa e cadastrar o webhook da conexão com a URL de contracts/cmv-webhook.md.
 
 ### 10.2 Segredos, CSS e conferência real `[C]`
 

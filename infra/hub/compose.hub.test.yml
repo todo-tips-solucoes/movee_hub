@@ -181,6 +181,13 @@ services:
       # ENVIO_ALLOWLIST também definida (mesmo gate acima).
       VAPID_KEYS_FILE: "${VAPID_KEYS_FILE:-}"
       PUSH_HOSTS_PERMITIDOS: "${PUSH_HOSTS_PERMITIDOS:-}"
+      # chat-motorista: Chat Externo (CMV). Vazios = integração desligada.
+      CMV_API_BASE_URL: "${CMV_API_BASE_URL:-}"
+      CMV_CHAT_TOKEN: "${CMV_CHAT_TOKEN:-}"
+      CMV_EMPRESA_TOKEN: "${CMV_EMPRESA_TOKEN:-}"
+      CMV_TIMEOUT_MS: "${CMV_TIMEOUT_MS:-}"
+      CMV_ALERTA_EMAIL: "${CMV_ALERTA_EMAIL:-}"
+      CMV_ALERTA_WEBHOOK_HORAS: "${CMV_ALERTA_WEBHOOK_HORAS:-}"
       # tasks.md 9.1.2/plan.md §Project Structure — confia no certificado
       # autoassinado do push-mock (research.md Decision 21: "web-push só fala
       # https.request"). Path FIXO em container (não var de host, mesmo

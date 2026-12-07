@@ -152,6 +152,13 @@ services:
       # ENVIO_ALLOWLIST também definida (mesmo gate acima).
       VAPID_KEYS_FILE: "${VAPID_KEYS_FILE:-}"
       PUSH_HOSTS_PERMITIDOS: "${PUSH_HOSTS_PERMITIDOS:-}"
+      # chat-motorista: Chat Externo (CMV). Vazios = integração desligada.
+      CMV_API_BASE_URL: "${CMV_API_BASE_URL:-}"
+      CMV_CHAT_TOKEN: "${CMV_CHAT_TOKEN:-}"
+      CMV_EMPRESA_TOKEN: "${CMV_EMPRESA_TOKEN:-}"
+      CMV_TIMEOUT_MS: "${CMV_TIMEOUT_MS:-}"
+      CMV_ALERTA_EMAIL: "${CMV_ALERTA_EMAIL:-}"
+      CMV_ALERTA_WEBHOOK_HORAS: "${CMV_ALERTA_WEBHOOK_HORAS:-}"
     # hub-importacoes (S4, FASE 3): volume privado para os originais de
     # upload (routes/hub-importacoes.js grava em uploads/importacoes/<id>)
     # — sem isto o filesystem do container é efêmero e o arquivo some a
