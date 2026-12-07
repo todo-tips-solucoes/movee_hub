@@ -60,34 +60,34 @@ Quem executa **não decide desenho**; se algo aqui contradizer o código vivo, p
 
 Ref: CLAUDE.md §Rito do ciclo git etapa 1 (lint comparado com a baseline)
 
-- [ ] 1.1.1 Criar `EV/` e gravar `EV/baseline.md` com, para `V` e `M`: saída resumida de `npm run lint` (contagem de erros e avisos por regra), `npx tsc --noEmit` (contagem de erros) e, para `B`, `V`, `M`: número de testes/falhas de `npm test`; registrar `git rev-parse --short HEAD`. Aceite: arquivo com as 3 seções e números; nenhum código alterado.
-- [ ] 1.1.2 Conferir `df -h /` (abortar build se < 20 GB livres) e `swapon --show`; anotar em `EV/baseline.md`. Aceite: valores anotados; nenhum build pesado rodado se disco < 20 GB.
-- [ ] 1.1.3 Commit `docs(chat-motorista): baseline de gates` só com `EV/baseline.md`. Aceite: `git show --stat HEAD` lista um arquivo.
+- [x] 1.1.1 Criar `EV/` e gravar `EV/baseline.md` com, para `V` e `M`: saída resumida de `npm run lint` (contagem de erros e avisos por regra), `npx tsc --noEmit` (contagem de erros) e, para `B`, `V`, `M`: número de testes/falhas de `npm test`; registrar `git rev-parse --short HEAD`. Aceite: arquivo com as 3 seções e números; nenhum código alterado.
+- [x] 1.1.2 Conferir `df -h /` (abortar build se < 20 GB livres) e `swapon --show`; anotar em `EV/baseline.md`. Aceite: valores anotados; nenhum build pesado rodado se disco < 20 GB.
+- [x] 1.1.3 Commit `docs(chat-motorista): baseline de gates` só com `EV/baseline.md`. Aceite: `git show --stat HEAD` lista um arquivo.
 
 ### 1.2 Extrair `lib/imagem.js` de `lib/campanha-dto.js` `[A]`
 
 Ref: plan.md §Reaproveitamento; research.md Decision 12
 
-- [ ] 1.2.1 Criar `B/lib/imagem.js` movendo `detectarImagem` e `enviarFoto` de `B/lib/campanha-dto.js` (linhas ~309-425) sem mudar lógica; nova assinatura `detectarImagem(buf, maxBytes)` (o teto antes fixo vira parâmetro obrigatório) e `enviarFoto(res, { buffer, mime, maxAgeSegundos = 300 })` mantendo `X-Content-Type-Options: nosniff` e `Cache-Control: private, max-age=<maxAgeSegundos>`. Exportar `{ detectarImagem, enviarFoto, MIMES_IMAGEM }`.
-- [ ] 1.2.2 Em `B/lib/campanha-dto.js`, importar de `./imagem` e reexportar `detectarImagem` como `(buf) => detectarImagem(buf, 512000)` e `enviarFoto` com o shape de chamada que os chamadores de campanhas já usam (comportamento idêntico). Aceite: `grep -n "function detectarImagem" B/lib/campanha-dto.js` vazio.
-- [ ] 1.2.3 Criar `B/tests/hub-imagem-unit.test.js`: JPEG/PNG/WebP reais por magic bytes → mime correto; PDF, GIF, MP4 e texto com extensão `.jpg` → `null`; buffer acima de `maxBytes` → `null`; `enviarFoto` grava os 2 cabeçalhos. Registrar em `test` e `test:hub:unit`.
-- [ ] 1.2.4 Rodar `B: npm test`; `tests/campanha-dto-unit.test.js` e `hub-campanhas-rotas-unit` passam sem alteração. Aceite: 0 falhas novas vs `EV/baseline.md`.
+- [x] 1.2.1 Criar `B/lib/imagem.js` movendo `detectarImagem` e `enviarFoto` de `B/lib/campanha-dto.js` (linhas ~309-425) sem mudar lógica; nova assinatura `detectarImagem(buf, maxBytes)` (o teto antes fixo vira parâmetro obrigatório) e `enviarFoto(res, { buffer, mime, maxAgeSegundos = 300 })` mantendo `X-Content-Type-Options: nosniff` e `Cache-Control: private, max-age=<maxAgeSegundos>`. Exportar `{ detectarImagem, enviarFoto, MIMES_IMAGEM }`.
+- [x] 1.2.2 Em `B/lib/campanha-dto.js`, importar de `./imagem` e reexportar `detectarImagem` como `(buf) => detectarImagem(buf, 512000)` e `enviarFoto` com o shape de chamada que os chamadores de campanhas já usam (comportamento idêntico). Aceite: `grep -n "function detectarImagem" B/lib/campanha-dto.js` vazio.
+- [x] 1.2.3 Criar `B/tests/hub-imagem-unit.test.js`: JPEG/PNG/WebP reais por magic bytes → mime correto; PDF, GIF, MP4 e texto com extensão `.jpg` → `null`; buffer acima de `maxBytes` → `null`; `enviarFoto` grava os 2 cabeçalhos. Registrar em `test` e `test:hub:unit`.
+- [x] 1.2.4 Rodar `B: npm test`; `tests/campanha-dto-unit.test.js` e `hub-campanhas-rotas-unit` passam sem alteração. Aceite: 0 falhas novas vs `EV/baseline.md`.
 
 ### 1.3 Extrair `lib/hub-rota.js` (contexto de rota do hub) `[A]`
 
 Ref: research.md Decision 13; contracts/hub-chat-app.md
 
-- [ ] 1.3.1 Criar `B/lib/hub-rota.js` com cópia fiel de `resolverContexto(req, res, permissao)` e `rota(rotulo, permissao, fn, { escrita, extras })` de `B/routes/hub-campanhas.js:54-101`, parametrizando o que é específico de campanhas (módulo, limitador de escrita) por argumento de fábrica `criarRota({ modulo, limiteEscrita, exigirGrupoMovee })`. `exigirGrupoMovee: true` aplica `mesmoGrupoQue(entidadeAtiva, 6, {})` (de `B/routes/grupo.js`) e responde 403 `{erro:'FORA_DO_GRUPO_MOVEE'}`.
-- [ ] 1.3.2 NÃO migrar `hub-campanhas.js` nem as outras 10 cópias (fora do escopo declarado). Aceite: `git diff --stat B/routes/` vazio nesta tarefa.
-- [ ] 1.3.3 Criar `B/tests/hub-rota-unit.test.js` com stubs de `req/res`: sem entidade ativa → 400 `ENTIDADE_NAO_SELECIONADA`; sem permissão na entidade → 403 `PERMISSAO_NEGADA`; entidade fora do grupo com `exigirGrupoMovee` → 403 `FORA_DO_GRUPO_MOVEE`; caminho feliz chama `fn` com o contexto. Registrar em `test` e `test:hub:unit`.
+- [x] 1.3.1 Criar `B/lib/hub-rota.js` com cópia fiel de `resolverContexto(req, res, permissao)` e `rota(rotulo, permissao, fn, { escrita, extras })` de `B/routes/hub-campanhas.js:54-101`, parametrizando o que é específico de campanhas (módulo, limitador de escrita) por argumento de fábrica `criarRota({ modulo, limiteEscrita, exigirGrupoMovee })`. `exigirGrupoMovee: true` aplica `mesmoGrupoQue(entidadeAtiva, 6, {})` (de `B/routes/grupo.js`) e responde 403 `{erro:'FORA_DO_GRUPO_MOVEE'}`.
+- [x] 1.3.2 NÃO migrar `hub-campanhas.js` nem as outras 10 cópias (fora do escopo declarado). Aceite: `git diff --stat B/routes/` vazio nesta tarefa.
+- [x] 1.3.3 Criar `B/tests/hub-rota-unit.test.js` com stubs de `req/res`: sem entidade ativa → 400 `ENTIDADE_NAO_SELECIONADA`; sem permissão na entidade → 403 `PERMISSAO_NEGADA`; entidade fora do grupo com `exigirGrupoMovee` → 403 `FORA_DO_GRUPO_MOVEE`; caminho feliz chama `fn` com o contexto. Registrar em `test` e `test:hub:unit`.
 
 ### 1.4 Claims de servico novas no JWT do PostgREST `[C]`
 
 Ref: data-model.md §Alterações (claims); research.md Decision 6
 
-- [ ] 1.4.1 Em `B/lib/hub-postgrest-jwt.js` → `generateHubPostgrestJWT`, aceitar `claims.cmvSyncWorker === true` → claim `hub_cmv_sync_worker: true` e `claims.cmvWebhook === true` → `hub_cmv_webhook: true`, no mesmo padrão de `hubPushWorker` (linhas ~110-120) e com JSDoc dizendo o único módulo emissor (`lib/cmv-contato-sync.js` e `routes/cmv-webhook.js`).
-- [ ] 1.4.2 Em `B/tests/hub-postgrest-jwt-unit.test.js` acrescentar casos: cada claim nova aparece só com `=== true`; valor `'true'` (string) não emite. Aceite: suíte passa.
-- [ ] 1.4.3 Commit `refactor(hub): extrai imagem e hub-rota; claims do chat` com os arquivos das tarefas 1.2-1.4.
+- [x] 1.4.1 Em `B/lib/hub-postgrest-jwt.js` → `generateHubPostgrestJWT`, aceitar `claims.cmvSyncWorker === true` → claim `hub_cmv_sync_worker: true` e `claims.cmvWebhook === true` → `hub_cmv_webhook: true`, no mesmo padrão de `hubPushWorker` (linhas ~110-120) e com JSDoc dizendo o único módulo emissor (`lib/cmv-contato-sync.js` e `routes/cmv-webhook.js`).
+- [x] 1.4.2 Em `B/tests/hub-postgrest-jwt-unit.test.js` acrescentar casos: cada claim nova aparece só com `=== true`; valor `'true'` (string) não emite. Aceite: suíte passa.
+- [x] 1.4.3 Commit `refactor(hub): extrai imagem e hub-rota; claims do chat` com os arquivos das tarefas 1.2-1.4.
 
 ---
 

@@ -7,6 +7,7 @@
  */
 const XLSX = require('xlsx');
 const { CABECALHO_ESPERADO, TETO_CENTAVOS } = require('./lancamento-externo');
+const imagem = require('./imagem');
 
 const IMAGEM_MAX_BYTES = 512000;
 const SITUACOES_CAMPANHA = ['rascunho', 'agendada', 'em_andamento', 'apurando', 'encerrada', 'cancelada'];
@@ -305,16 +306,9 @@ function lerListaQuery(raw) {
 }
 
 // ─── Foto (A9) ─────────────────────────────────────────────────────────────
-/** Mime real pelos bytes iniciais; `null` se não for JPEG/PNG/WebP (SVG e demais recusados). */
-function detectarImagem(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 12 || buf.length > IMAGEM_MAX_BYTES) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
-  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
-  if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
-  return null;
-}
-
-const MIMES_IMAGEM = ['image/jpeg', 'image/png', 'image/webp'];
+// detecção/resposta vivem em ./imagem (compartilhado com o chat); aqui só o teto de campanha.
+const detectarImagem = (buf) => imagem.detectarImagem(buf, IMAGEM_MAX_BYTES);
+const MIMES_IMAGEM = imagem.MIMES_IMAGEM;
 
 // ─── snake → camel das respostas ───────────────────────────────────────────
 const camel = (k) => k.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
@@ -411,17 +405,12 @@ function planilhaPremiosBuffer(aoa) {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
-/** Responde a foto (linha `{mime, base64}` da RPC) com os headers fixos do plano (A9); mime fora da lista = 404. */
+/** Responde a foto (linha `{mime, base64}` da RPC); ausente/mime fora da lista = 404 de campanha. */
 function enviarFoto(res, linha) {
   if (!linha || !linha.base64 || !MIMES_IMAGEM.includes(linha.mime)) {
     return res.status(404).json({ erro: 'CAMPANHA_NAO_ENCONTRADA' });
   }
-  res.set({
-    'Content-Type': linha.mime,
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'private, max-age=300',
-  });
-  return res.status(200).send(Buffer.from(linha.base64, 'base64'));
+  return imagem.enviarFoto(res, { buffer: Buffer.from(linha.base64, 'base64'), mime: linha.mime });
 }
 
 module.exports = {

@@ -119,6 +119,15 @@ function generateHubPostgrestJWT(claims = {}) {
   if (claims.cargaInicialWorker === true) {
     payload.hub_carga_inicial_worker = true;
   }
+  // Claims de serviço do chat do motorista. Único emissor de cada uma:
+  //  - cmvSyncWorker → lib/cmv-contato-sync.js (worker único de canais do CMV)
+  //  - cmvWebhook    → routes/cmv-webhook.js (recepção do webhook do CMV)
+  if (claims.cmvSyncWorker === true) {
+    payload.hub_cmv_sync_worker = true;
+  }
+  if (claims.cmvWebhook === true) {
+    payload.hub_cmv_webhook = true;
+  }
 
   const secret = process.env.PGRST_JWT_SECRET;
   if (!secret) {
