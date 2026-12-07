@@ -2916,6 +2916,13 @@ if (process.env.POSTGREST_URL) {
   // processo do backend (plan.md Constitution Check V) — mesmo padrão do
   // bloco hubPushWorker acima.
   adiantamentoWorker.iniciarTick();
+
+  // chat-motorista (tasks.md FASE 4) — worker de contatos do CMV (30 s). Fica quieto sem CMV_API_BASE_URL/CMV_CHAT_TOKEN.
+  try {
+    require('./lib/cmv-contato-sync').iniciarTick();
+  } catch (e) {
+    console.error('[cmv-sync] tick não iniciado');
+  }
 }
 
 // Iniciar o servidor
