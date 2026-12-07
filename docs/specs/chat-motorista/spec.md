@@ -29,6 +29,20 @@ segurança, escalabilidade e performance**. Um requisito que fira um deles bloqu
 | Responsável pela configuração | Usuário do hub com a permissão de configurar o chat do app. |
 | Plataforma CMV | Sistema externo: fonte dos setores e dos horários; recebe contatos, atendimentos e mensagens; avisa as respostas. |
 
+## Clarifications
+
+### Session 2026-12-07
+
+- Q: Como o plan deve tratar o contrato com o CMV (FR-036) enquanto a documentação oficial não for
+  fornecida? → A: O plan define uma **porta interna de integração** no ponto único do FR-035
+  (`lib/cmv-client.js`), com operações e DTOs próprios do sistema (listar setores com horário,
+  garantir contato, abrir/continuar atendimento num setor, enviar texto/imagem, normalizar eventos de
+  resposta/encerramento/alteração de setor), testada contra um **simulador do CMV**. Nenhum endpoint,
+  campo de payload ou formato de evento do CMV é inventado: o mapeamento para a API real fica marcado
+  **"a confirmar"** e é preenchido só dentro do adaptador, sem mudar banco, fila, hub ou app. A
+  documentação oficial da API do CMV (canal API/WebChat) vira bloqueio humano **apenas** quando a
+  tarefa do adaptador real for executada (dec-011).
+
 ## User Scenarios & Testing
 
 ### User Story 1 - Motorista conversa com um setor pelo app (Priority: P1)
@@ -279,10 +293,10 @@ reflete as contagens.
   atualizar contato, abrir atendimento num setor pelo canal do app, enviar texto e imagem num
   atendimento, e os eventos de notificação de resposta, encerramento e — se existir — alteração de
   setor) MUST ser definido a partir da documentação oficial do CMV.
-  [NEEDS CLARIFICATION: a documentação da API do CMV para canal de API/WebChat não está no
-  repositório. Sem ela não é possível fixar endpoints, campos de payload nem formato dos eventos de
-  webhook. Tudo o mais (banco, fila, hub, app, rotas internas, testes com simulação do CMV) pode
-  avançar isolado atrás do ponto de integração do FR-035.]
+  Até a documentação chegar, o contrato real fica **"a confirmar"** atrás da porta interna do FR-035
+  (ver Clarifications 2026-12-07): banco, fila, hub, app, rotas internas e testes com simulação do
+  CMV avançam isolados; a doc oficial (canal API/WebChat) é pré-condição só da tarefa do adaptador
+  real, que MUST NOT inventar endpoints, campos ou eventos.
 - **FR-037**: Erros do CMV MUST ser distinguidos entre regra de negócio (mensagem real propagada de
   forma amigável) e indisponibilidade (tempo esgotado, erro do servidor, sem resposta → "indisponível").
 
