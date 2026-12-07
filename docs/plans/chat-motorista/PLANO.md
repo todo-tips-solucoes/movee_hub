@@ -1,6 +1,6 @@
 # Chat do motorista com a operação — plano
 
-Status: **protótipo aprovado em 2026-12-07**; desenvolvimento agêntico autorizado.
+Status: protótipo aprovado em 2026-12-07; **escopo redesenhado no mesmo dia para Chat Externo nativo + CSS (decisões 13–17)**.
 Protótipo interativo (app + tela do hub): https://claude.ai/artifact/77cbaDwKGD8NNiY7ebasDe
 
 ## Objetivo
@@ -121,12 +121,27 @@ banco do hub: ContaMotorista ──gatilho──▶ fila CmvContatoFila ──wo
     **Chat Externo**, conexão "App Motorista". A documentação mostra que o Chat Externo e o WebChat
     são telas da própria plataforma: a API deles só envia para o cliente, e criar ticket por API no
     Chat Externo é recusado (`ERR_CHAT_EXTERNO_SO_PELA_PAGINA`).
-12. **API do lado do cliente (decisão do operador, 2026-12-07):** o Chat Master Veloz ganha uma
-    chamada servidor a servidor para o backend entregar a mensagem e a foto do motorista num setor,
-    com contato por `externalId`, idempotência e webhook assinado. Contrato proposto em
-    [`CONTRATO-API-CMV-CLIENTE.md`](CONTRATO-API-CMV-CLIENTE.md). Mantém a tela aprovada e tira o
-    telefone digitado (não verificado) do caminho. A FASE 10 do backlog depende dessa entrega; o resto
-    segue contra o simulador.
+12. ~~API do lado do cliente~~ **substituída pela decisão 13** (o contrato proposto em
+    [`CONTRATO-API-CMV-CLIENTE.md`](CONTRATO-API-CMV-CLIENTE.md) fica como referência, sem dependência).
+13. **Só Chat Externo, como a plataforma é hoje (decisão do operador, 2026-12-07).** O app abre o link
+    da página de entrada da conexão Chat Externo "App Motorista"; a conversa usa a página da
+    plataforma. A tela própria de conversa do protótipo sai do escopo; o card "Fale com a Movee" e a
+    tela do hub ficam.
+14. **Visual por CSS, só na página do canal.** O operador cola o CSS no campo "CSS do Chat Externo"
+    (Configurações › Empresas › editar a empresa › aba Configurações), separado do "CSS desta empresa"
+    (que segue com a regra de esconder o transferir). Todo seletor começa por
+    `.custom-css-chat-app[data-canal-estado]`, atributo que só existe na página do canal Chat Externo
+    (não na do Modo Alternativo). Só CSS: a doc não tem JS para essa página. Entregável: arquivo CSS
+    comentado no repo, reproduzindo o protótipo aprovado.
+15. **Telefone não verificado:** risco aceito e declarado no PR; a equipe confirma a identidade antes de
+    dado sensível. O contato com nome e CPF é pré-criado no cadastro pelo telefone do motorista no
+    hub; sem telefone, não há pré-criação e o painel do hub mostra quantos são.
+16. **Push da resposta:** webhook da conexão, assinado com `X-Assinatura-Conexao` (HMAC-SHA256 com o
+    Token da Empresa). O operador aceitou a custódia do Token da Empresa só na configuração do
+    serviço, nunca em código nem log, usado só para conferir a assinatura.
+17. **Setores pelo hub:** a tela "Chat do app" lista os setores (`GET /api/company/queues`) e grava os
+    escolhidos na conexão Chat Externo com a API Atualizar Conexão (`queueIds` substitui a lista;
+    com 2 ou mais setores a saudação é obrigatória). A pergunta "com qual equipe" é a da plataforma.
 
 ## Execução agêntica (depois do sim)
 
