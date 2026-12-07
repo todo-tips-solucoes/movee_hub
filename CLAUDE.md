@@ -313,6 +313,8 @@ Justificativas (todas com incidente de origem):
   ele é o `pretest` e o `pretest:hub:unit` do backend: `npm test` e `npm run test:hub:unit` abortam
   antes da suíte se houver órfão. Ele também exige que o `test:hub:unit` seja exatamente os `tests/hub-*` do `test` mais
   os declarados em `HUB_SEM_PREFIXO` (no próprio script), e acusa arquivo listado que não existe.
+  Todo teste sem prefixo `hub-` precisa estar classificado em `HUB_SEM_PREFIXO` **ou** `NAO_HUB`:
+  teste novo sem classificação falha.
 - **`git add` explícito** — o repo tem untracked de longa data (`arquivos_complementares/`,
   backups, logs de E2E) que um `git add -A` arrastaria para o commit.
 - ⚠️ **`package-lock.json` é reescrito pelo container do Playwright** (npm de outra versão)
