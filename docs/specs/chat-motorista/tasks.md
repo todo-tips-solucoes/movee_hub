@@ -175,10 +175,10 @@ Ref: contracts/hub-chat-app.md (integral)
 
 Ref: spec US1, FR-001, §Textos; plan §Frontends. Antes de codar, abrir `M/app/(app)/movimento/page.tsx` e anotar em `EV/ui.md` onde ficam os cards da home e que nenhum já leva ao atendimento (regra "mostrar onde a informação já aparece" do CLAUDE.md).
 
-- [ ] 6.1.1 `M/lib/chat-externo.ts`: `urlChatExterno(valor)` pura → a URL se começar com `https://` e `new URL` aceitar, senão `null`. `M/lib/chat-externo.test.ts` (vazio, `http://`, `javascript:`, inválida, válida) registrado no `scripts.test`.
-- [ ] 6.1.2 `M/components/card-fale-com-a-movee.tsx`: lê `urlChatExterno(process.env.NEXT_PUBLIC_CHAT_EXTERNO_URL)`; `null` → não renderiza; senão `<a href target="_blank" rel="noopener noreferrer">` com o visual de plan §Frontends (tokens de `M/app/globals.css`, nada de cor fixa nova), título/subtítulo de spec §Textos, ícone de conversa do mesmo pacote de ícones já usado na home, `min-height` ≥ 44 px, foco visível, texto acessível "(abre em nova janela)" visualmente oculto.
-- [ ] 6.1.3 Inserir o card em `M/app/(app)/movimento/page.tsx` logo abaixo do card de resumo da semana (posição do protótipo). Conferir como `NEXT_PUBLIC_*` chega ao build do `M` (Dockerfile/`ARG`) e documentar em `EV/ui.md` a linha exata que o operador usa na P3.
-- [ ] 6.1.4 `cd …/M && npm test && npx tsc --noEmit` (0 falhas, 0 erros); lint conforme baseline (indisponível no M — anotar). `next build` com o check de disco/swap. Detector impeccable sobre o card: 0 achados.
+- [x] 6.1.1 `M/lib/chat-externo.ts`: `urlChatExterno(valor)` pura → a URL se começar com `https://` e `new URL` aceitar, senão `null`. `M/lib/chat-externo.test.ts` (vazio, `http://`, `javascript:`, inválida, válida) registrado no `scripts.test`.
+- [x] 6.1.2 `M/components/card-fale-com-a-movee.tsx`: lê `urlChatExterno(process.env.NEXT_PUBLIC_CHAT_EXTERNO_URL)`; `null` → não renderiza; senão `<a href target="_blank" rel="noopener noreferrer">` com o visual de plan §Frontends (tokens de `M/app/globals.css`, nada de cor fixa nova), título/subtítulo de spec §Textos, ícone de conversa do mesmo pacote de ícones já usado na home, `min-height` ≥ 44 px, foco visível, texto acessível "(abre em nova janela)" visualmente oculto.
+- [x] 6.1.3 Inserir o card em `M/app/(app)/movimento/page.tsx` logo abaixo do card de resumo da semana (posição do protótipo). Conferir como `NEXT_PUBLIC_*` chega ao build do `M` (Dockerfile/`ARG`) e documentar em `EV/ui.md` a linha exata que o operador usa na P3.
+- [x] 6.1.4 `cd …/M && npm test && npx tsc --noEmit` (0 falhas, 0 erros); lint conforme baseline (indisponível no M — anotar). `next build` com o check de disco/swap. Detector impeccable sobre o card: 0 achados.
 
 ### 6.2 Hub: tela "Chat do app" `[A]`
 
@@ -305,7 +305,7 @@ graph TD
 | 3 | 1 | 6 | 0 |
 | 4 | 1 | 7 | 7 |
 | 5 | 3 | 9 | 0 |
-| 6 | 2 | 9 | 0 |
+| 6 | 2 | 9 | 4 |
 | 7 | 1 | 4 | 0 |
 | 8 | 2 | 6 | 0 |
 | 9 | 4 | 5 | 0 |

@@ -42,6 +42,7 @@ export const Lock = makeIcon('lock');
 export const Inbox = makeIcon('inbox');
 export const MapPin = makeIcon('location_on');
 export const Mail = makeIcon('mail');
+export const Chat = makeIcon('chat');
 export const Info = makeIcon('info');
 export const Copy = makeIcon('content_copy');
 export const Bell = makeIcon('notifications');

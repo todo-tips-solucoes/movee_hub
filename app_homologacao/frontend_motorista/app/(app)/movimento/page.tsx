@@ -21,6 +21,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { NotificacoesCard } from '@/components/notificacoes';
 import { CardNotasPendentes } from '@/components/card-notas-pendentes';
 import { CardCampanha } from '@/components/card-campanha';
+import { CardFaleComAMovee } from '@/components/card-fale-com-a-movee';
 import { BottomNav } from '@/components/bottom-nav';
 import { Wordmark } from '@/components/brand/wordmark';
 import { Aurora } from '@/components/brand/aurora';
@@ -227,6 +228,9 @@ export default function MovimentoPage() {
         {/* push-motorista (tasks.md 6.2.3, CHK003) — ponto de entrada fixo,
             independente do carregamento do movimento abaixo (FR-007). */}
         <NotificacoesCard />
+
+        {/* chat-motorista (6.1.3) — some sem NEXT_PUBLIC_CHAT_EXTERNO_URL https; fora do bloco do movimento para aparecer também sem movimento aberto. */}
+        <CardFaleComAMovee />
 
         {loading ? (
           /* Skeletons no formato do conteúdo real */
