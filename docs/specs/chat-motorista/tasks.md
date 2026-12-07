@@ -198,10 +198,10 @@ Ref: contracts/hub-chat-app.md; spec US2, §Textos. Antes de codar, anotar em `E
 
 Ref: spec US4, FR-008; plan §CSS (mapa protótipo → âncora); `CSSDOC/references/docs/12-chat-externo.md`; protótipo `/tmp/claude-0/-var-lib-envioMassa-homologacao/c02e4d55-7f43-462f-ae4c-3a33f05f9238/scratchpad/chat-design/project/Main.dc.html` (se o scratchpad sumiu, usar só o mapa do plan).
 
-- [ ] 7.1.1 Cabeçalho comentado: onde colar ("CSS do Chat Externo", Configurações › Empresas › editar a empresa › aba Configurações; **não** no "CSS desta empresa"), catálogo WS-30.388.0, regra do prefixo, tema escuro não documentado, como desfazer (apagar entre os marcadores), o que não foi testado no painel (L6/D4).
-- [ ] 7.1.2 Um bloco `/* CMV-INICIO app-motorista: <nome> */ … /* CMV-FIM */` por linha do mapa do plan, com os valores do mapa; **todo** seletor começa por `.custom-css-chat-app[data-canal-estado]`; fundo e texto na mesma regra; sem `.Mui*`, `.jss*`, `out`/`in`.
-- [ ] 7.1.3 Gates do CSS: `python3 CSSDOC/scripts/conferir_seletores.py infra/cmv/chat-externo-app-motorista.css` exit 0; `grep -v '^\s*/\*\|^\s*\*\|CMV-' arquivo | grep '{' | grep -vc '^\.custom-css-chat-app\[data-canal-estado\]'` = 0 (toda regra com o prefixo — ajustar o grep se houver lista de seletores com vírgula, conferindo cada item). Saídas em `EV/css.md`.
-- [ ] 7.1.4 Commit `feat(chat-motorista): CSS da página do Chat Externo`.
+- [x] 7.1.1 Cabeçalho comentado: onde colar ("CSS do Chat Externo", Configurações › Empresas › editar a empresa › aba Configurações; **não** no "CSS desta empresa"), catálogo WS-30.388.0, regra do prefixo, tema escuro não documentado, como desfazer (apagar entre os marcadores), o que não foi testado no painel (L6/D4).
+- [x] 7.1.2 Um bloco `/* CMV-INICIO app-motorista: <nome> */ … /* CMV-FIM */` por linha do mapa do plan, com os valores do mapa; **todo** seletor começa por `.custom-css-chat-app[data-canal-estado]`; fundo e texto na mesma regra; sem `.Mui*`, `.jss*`, `out`/`in`.
+- [x] 7.1.3 Gates do CSS: `python3 CSSDOC/scripts/conferir_seletores.py infra/cmv/chat-externo-app-motorista.css` exit 0; `grep -v '^\s*/\*\|^\s*\*\|CMV-' arquivo | grep '{' | grep -vc '^\.custom-css-chat-app\[data-canal-estado\]'` = 0 (toda regra com o prefixo — ajustar o grep se houver lista de seletores com vírgula, conferindo cada item). Saídas em `EV/css.md`.
+- [x] 7.1.4 Commit `feat(chat-motorista): CSS da página do Chat Externo`.
 
 ---
 
@@ -306,7 +306,7 @@ graph TD
 | 4 | 1 | 7 | 7 |
 | 5 | 3 | 9 | 0 |
 | 6 | 2 | 9 | 4 |
-| 7 | 1 | 4 | 0 |
+| 7 | 1 | 4 | 4 |
 | 8 | 2 | 6 | 0 |
 | 9 | 4 | 5 | 0 |
 | 10 | 3 | 6 | 0 |
