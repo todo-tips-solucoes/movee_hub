@@ -225,9 +225,9 @@ Ref: spec US4, FR-008; plan §CSS (mapa protótipo → âncora); `CSSDOC/referen
 
 ### 8.2 E2E de navegador `[A]`
 
-- [ ] 8.2.1 Hub: `V/tests/e2e-hub-chat-app/hub-chat-app.spec.ts` + `V/playwright.config.hub-chat-app.ts` (`testDir: './tests/e2e-hub-chat-app'`) + driver `T/hub-chat-app-e2e-browser.sh` (copiar `T/hub-campanhas-e2e-browser.sh`; container oficial do Playwright), com `page.route` stubando `/api/v1/hub/chat-app` **com todos os campos obrigatórios do contrato**: lista e alterna setores, saudação obrigatória desabilita Salvar, salvar envia `{setorIds, saudacao}` e mostra "Setores do chat atualizados.", 502 mostra o texto de recusa, `cmvDisponivel:false` desabilita Salvar e mostra o aviso, setor sem nome aparece para desmarcar; axe sem violação AA.
-- [ ] 8.2.2 App: caso no E2E do app motorista existente (padrão de `T/hub-motorista-push-e2e-browser.sh`) com `NEXT_PUBLIC_CHAT_EXTERNO_URL=https://exemplo.invalid/e?x=1` no build de teste: card visível, `href` igual, `target="_blank"`, `rel` contém `noopener`; build sem a variável → card ausente.
-- [ ] 8.2.3 Reverter `package-lock.json` reescrito pelo container; saídas em `EV/e2e.md`; commit `test(chat-motorista): integração e E2E` (drivers, specs, configs, evidências).
+- [x] 8.2.1 Hub: `V/tests/e2e-hub-chat-app/hub-chat-app.spec.ts` + `V/playwright.config.hub-chat-app.ts` (`testDir: './tests/e2e-hub-chat-app'`) + driver `T/hub-chat-app-e2e-browser.sh` (copiar `T/hub-campanhas-e2e-browser.sh`; container oficial do Playwright), com `page.route` stubando `/api/v1/hub/chat-app` **com todos os campos obrigatórios do contrato**: lista e alterna setores, saudação obrigatória desabilita Salvar, salvar envia `{setorIds, saudacao}` e mostra "Setores do chat atualizados.", 502 mostra o texto de recusa, `cmvDisponivel:false` desabilita Salvar e mostra o aviso, setor sem nome aparece para desmarcar; axe sem violação AA.
+- [x] 8.2.2 App: caso no E2E do app motorista existente (padrão de `T/hub-motorista-push-e2e-browser.sh`) com `NEXT_PUBLIC_CHAT_EXTERNO_URL=https://exemplo.invalid/e?x=1` no build de teste: card visível, `href` igual, `target="_blank"`, `rel` contém `noopener`; build sem a variável → card ausente.
+- [x] 8.2.3 Reverter `package-lock.json` reescrito pelo container; saídas em `EV/e2e.md`; commit `test(chat-motorista): integração e E2E` (drivers, specs, configs, evidências).
 
 ---
 
