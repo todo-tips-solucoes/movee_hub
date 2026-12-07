@@ -14,6 +14,7 @@
 
 import {
   Bell,
+  MessageCircle,
   FileCheck,
   FileUp,
   Gauge,
@@ -72,6 +73,8 @@ const ICON_MAP: Record<string, LucideIcon> = {
   // campanhas do motorista (W3a).
   campanhas: Trophy,
   trophy: Trophy,
+  // chat-motorista: tela "Chat do app" (setores e saudação do Chat Externo do CMV).
+  chat_app: MessageCircle,
 };
 
 /** Ícone de fallback — módulo sem `icone` reconhecido, mas ainda visível. */
@@ -138,6 +141,8 @@ const DESCRICAO_MAP: Record<string, string> = {
   adiantamentos: 'Revise solicitações, aprove contas bancárias e monte lotes de pagamento.',
   // campanhas do motorista (W3a).
   campanhas: 'Crie rankings por período com prêmios e acompanhe a classificação dos motoristas.',
+  // chat-motorista.
+  chat_app: 'Escolha os setores e a saudação do chat do app e acompanhe a fila de contatos.',
 };
 
 /**

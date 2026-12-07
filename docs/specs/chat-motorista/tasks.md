@@ -184,11 +184,11 @@ Ref: spec US1, FR-001, §Textos; plan §Frontends. Antes de codar, abrir `M/app/
 
 Ref: contracts/hub-chat-app.md; spec US2, §Textos. Antes de codar, anotar em `EV/ui.md` que nenhuma tela do hub mostra hoje setores do CMV nem saúde de contatos.
 
-- [ ] 6.2.1 `V/lib/hub/chat-app-api.ts`: `obterChatApp()` e `salvarChatApp({ setorIds, saudacao })` com os tipos do contrato (todos os campos obrigatórios; sem `any`) e mapa de erro (`CMV_RECUSOU`, `CMV_INDISPONIVEL`, `CMV_DESLIGADO`, `SETOR_DESCONHECIDO`, `VALIDACAO`) → textos de spec §Textos.
-- [ ] 6.2.2 `V/app/hub/dashboard/chat_app/page.tsx` no padrão das telas do hub (cabeçalho, carregando, erro): lista de setores com `Switch` "aparece no app" (id gravado sem nome → linha "Setor removido do Chat Master Veloz (id N)" para desmarcar), campo de saudação obrigatório (1..1000, contador), botão Salvar desabilitado com CMV fora/sem mudança/saudação inválida, painel de saúde com os 9 números do contrato (datas em `dd/mm hh:mm`, "nunca" quando nulo).
-- [ ] 6.2.3 Navegação do módulo `chat_app` no mesmo lugar e padrão dos outros módulos do hub (exibida só com o módulo ativo e a permissão).
-- [ ] 6.2.4 `V/lib/hub/chat-app-api.test.ts` (vitest): mapeamento de cada erro; corpo do PUT exatamente `{setorIds, saudacao}`.
-- [ ] 6.2.5 `cd …/V && npx vitest run && npx tsc --noEmit && npm run lint` (lint vs baseline: 0 erro novo); `next build` com o check de disco/swap; detector impeccable 0 achados; commit `feat(chat-motorista): card do chat no app e tela Chat do app no hub`.
+- [x] 6.2.1 `V/lib/hub/chat-app-api.ts`: `obterChatApp()` e `salvarChatApp({ setorIds, saudacao })` com os tipos do contrato (todos os campos obrigatórios; sem `any`) e mapa de erro (`CMV_RECUSOU`, `CMV_INDISPONIVEL`, `CMV_DESLIGADO`, `SETOR_DESCONHECIDO`, `VALIDACAO`) → textos de spec §Textos.
+- [x] 6.2.2 `V/app/hub/dashboard/chat_app/page.tsx` no padrão das telas do hub (cabeçalho, carregando, erro): lista de setores com `Switch` "aparece no app" (id gravado sem nome → linha "Setor removido do Chat Master Veloz (id N)" para desmarcar), campo de saudação obrigatório (1..1000, contador), botão Salvar desabilitado com CMV fora/sem mudança/saudação inválida, painel de saúde com os 9 números do contrato (datas em `dd/mm hh:mm`, "nunca" quando nulo).
+- [x] 6.2.3 Navegação do módulo `chat_app` no mesmo lugar e padrão dos outros módulos do hub (exibida só com o módulo ativo e a permissão).
+- [x] 6.2.4 `V/lib/hub/chat-app-api.test.ts` (vitest): mapeamento de cada erro; corpo do PUT exatamente `{setorIds, saudacao}`.
+- [x] 6.2.5 `cd …/V && npx vitest run && npx tsc --noEmit && npm run lint` (lint vs baseline: 0 erro novo); `next build` com o check de disco/swap; detector impeccable 0 achados; commit `feat(chat-motorista): card do chat no app e tela Chat do app no hub`.
 
 ---
 

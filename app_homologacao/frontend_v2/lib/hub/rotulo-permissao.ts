@@ -78,6 +78,8 @@ const POR_CODIGO: Record<string, string> = {
   // e o `impeccable-rodada10` NÃO pega (o regex dele exige um ponto só).
   // campanhas do motorista (W3a): `gerir`/`entregar` não têm verbo genérico.
   'campanhas.gerir': 'Criar, lançar e cancelar campanhas',
+  // chat-motorista (migration 0136).
+  'chat_app.configurar': 'Escolher setores e saudação do chat do app',
   'campanhas.entregar': 'Registrar entrega de prêmios e baixar a planilha de dinheiro',
   'motoristas.enriquecimento.consultar': 'Ler a fila de enriquecimento (robô)',
   'motoristas.enriquecimento.atualizar': 'Gravar resultado do enriquecimento (robô)',
