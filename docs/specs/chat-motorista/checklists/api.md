@@ -15,15 +15,15 @@
 ## Idempotência e consistência
 
 - [x] CHK006 - A idempotência do webhook está definida por chave estável e sem expiração? [Completude, Spec §FR-019, §FR-040-INFRA-IDEMP; data-model `cmv_mensagem_id UNIQUE`] {auto}
-- [ ] CHK007 - Está definido o que acontece quando o CMV confirma o envio mas a gravação local falha (mensagem entregue à equipe e ausente no app)? FR-024 cobre só o caso inverso. [Gap, Spec §FR-024; contracts/motorista-chat.md §Ordem] {auto}
-- [ ] CHK008 - Está definido como evitar mensagem duplicada no CMV quando o envio esgota o tempo mas o CMV recebeu, e o motorista reenvia? Não há chave de idempotência no envio do app. [Gap, Spec §FR-024, §FR-040-INFRA-IDEMP (cobre só webhook e canal)] {auto}
+- [x] CHK007 - Está definido o que acontece quando o CMV confirma o envio mas a gravação local falha (mensagem entregue à equipe e ausente no app)? FR-024 cobre só o caso inverso. [Gap, Spec §FR-024; contracts/motorista-chat.md §Ordem] {auto} — **fechado 2026-12-07: T5 / FR-044** (plan.md §Adendo pós-checklist; tasks.md)
+- [x] CHK008 - Está definido como evitar mensagem duplicada no CMV quando o envio esgota o tempo mas o CMV recebeu, e o motorista reenvia? Não há chave de idempotência no envio do app. [Gap, Spec §FR-024, §FR-040-INFRA-IDEMP (cobre só webhook e canal)] {auto} — **fechado 2026-12-07: T4 / FR-043** (plan.md §Adendo pós-checklist; tasks.md)
 - [x] CHK009 - A reabertura de atendimento encerrado está definida (novo atendimento + aviso de sistema)? [Cobertura, Spec §FR-015, US1 cenário 6; contracts `novoAtendimento`] {auto}
 - [x] CHK010 - O formato das respostas do webhook por situação (incl. falha de banco → 503 para reenvio) está definido? [Completude, contracts/cmv-porta.md §Rota webhook] {auto}
 
 ## Observabilidade e documentação
 
 - [x] CHK011 - O README do backend é atualizado com as rotas novas na mesma entrega? [Completude, Plan §Constitution Check III] {auto}
-- [ ] CHK012 - Há requisito de observabilidade operacional do worker e do webhook além das contagens do hub (ex.: idade do pedido mais antigo na fila, taxa de 401 no webhook)? Hoje só FR-033 (contagens) e logs. [Gap, Spec §FR-033; contracts/cmv-porta.md] {humano}
+- [x] CHK012 - Há requisito de observabilidade operacional do worker e do webhook além das contagens do hub (ex.: idade do pedido mais antigo na fila, taxa de 401 no webhook)? Hoje só FR-033 (contagens) e logs. [Gap, Spec §FR-033; contracts/cmv-porta.md] {humano} — **fechado 2026-12-07: decisão 9 do PLANO / FR-047** (plan.md §Adendo pós-checklist; tasks.md)
 - [x] CHK013 - O contrato com o frontend tem verificação de roundtrip contra payload capturado (sem schema compartilhado)? [Clareza, Plan §Convenções de Borda (cenário 9)] {auto}
 
 ## Notes

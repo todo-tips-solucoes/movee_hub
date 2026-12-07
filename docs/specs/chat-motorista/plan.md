@@ -224,18 +224,80 @@ roundtrip. Sem schema compartilhado (o repo não tem pacote de tipos comum).
 | Token em texto claro (M2) | modo real só com `https://` | `cmv-client` (boot) |
 | CPF/token em log de erro (M3) | log só `operacao/tipo/codigo/status/conta_id`, nunca objeto de erro HTTP | `cmv-client`, worker |
 | Resposta ao motorista errado (M5) | `contatoRef` do evento conferido contra a conversa | `hub_chat_evento_registrar` |
-| Forja de resposta com segredo vazado (M6) | HMAC+timestamp se o CMV oferecer; senão segredo ≥ 32 bytes, rotação com segredo atual + anterior (requisito INFRA-KEY da spec), HTTPS | adaptador do webhook |
+| Forja de resposta com segredo vazado (M6) | **decisão 7 do PLANO / FR-050**: HMAC+timestamp (janela 5 min) se o CMV oferecer; senão segredo ≥ 32 bytes, rotação com segredo atual + anterior (FR-041), HTTPS, e o risco residual aceito por escrito no corpo do PR | adaptador do webhook |
 | Pico de memória com uploads simultâneos (M7) | teto de 5 envios com imagem em voo por processo (excedente → 503 `CMV_INDISPONIVEL`, "tente de novo"); multer limita cada requisição a 5 MB | rota de envio |
 | Lista de habilitados indisponível (L1) | falha ao ler `ChatSetorApp` = nenhum setor habilitado (fail-closed), nunca "todos" | `cmv-setores` |
 | XSS por texto da equipe (L2) | texto e `autorNome` renderizados como texto puro (sem `dangerouslySetInnerHTML`, sem autolink em HTML) | telas do app |
 | Path traversal na mídia (L3) | `midia_chave` gerada no servidor + CHECK; `path.resolve` e prefixo do diretório conferidos antes de ler/gravar | rota de envio/mídia |
-| Metadados EXIF da foto (L5) | aceito na v1: a foto é enviada voluntariamente pelo motorista à própria equipe; remover EXIF exigiria re-encode (dependência nova) — `ponytail:` anotado, revisitar se a operação pedir | — |
+| Metadados EXIF da foto (L5) | **decisão 6 do PLANO**: o app re-codifica a foto em canvas (lado maior ≤ 1600 px, JPEG, alvo ≤ 300 KB), o que descarta EXIF/localização sem dependência nova. O servidor não re-codifica (cliente adulterado pode mandar EXIF da própria foto — risco residual aceito: é a foto que o próprio motorista envia à sua equipe) | `frontend_motorista/lib/imagem-compressao.ts` |
+
+## Adendo pós-checklist (2026-12-07) — decisões 6–11 do PLANO e lacunas técnicas fechadas
+
+As decisões 6–11 do operador entram como requisitos (spec FR-013, FR-043–FR-050, SC-005). As 14
+lacunas técnicas abertas pelo checklist (mais a T15, derivada) foram decididas pelo agente (pilares: deduplicação,
+segurança, escalabilidade, performance) e são executadas em `tasks.md`:
+
+| # | Lacuna (checklist) | Decisão técnica | Pilar |
+|---|---|---|---|
+| T1 | perf CHK014 — setor desligado vale em todas as instâncias? | `hub_chat_envio_iniciar` confere `ChatSetorApp.habilitado` **no banco** a cada envio (mesma ida ao banco que já existia — substitui `hub_chat_conversa_preparar`); o cache de 60 s só decide existência no CMV e o que a lista mostra | S, P |
+| T2 | perf CHK004 — SC-005 vs lote | coluna `prioridade` em `ContaMotoristaCmv` (gatilho = 1, carga inicial = 0); a reivindicação ordena por `prioridade DESC, proxima_tentativa_em`; o ciclo encadeia lotes enquanto houver pendente (sem esperar 30 s). SC-005 reescrito: contas novas ≤ 5 min mesmo durante a carga; lote > 300 contas segue 1 conta/s | E |
+| T3 | perf CHK005 — latência do primeiro envio sem canal | orçamento total de 25 s por envio (`garantirCanal` ≤ 5 s de espera + chamadas de 10 s); estourado antes de enviar → 503 `CMV_INDISPONIVEL` sem nada enviado; app com timeout de 30 s e estado "Enviando…" | P |
+| T4 | API CHK008 — reenvio por timeout duplica no CMV | chave de idempotência por rascunho (`chave` uuid) + tabela `ChatEnvio` (`enviando`/`confirmado`/`incerto`); chave confirmada devolve a mensagem gravada sem chamar o CMV; `enviando` < 30 s → 409 `ENVIO_EM_ANDAMENTO`; `incerto` (timeout) permite reenvio passando `chaveIdempotencia` à porta (deduplicação no CMV **[a confirmar]**; sem ela, entrega pelo menos uma vez — risco declarado no PR) | S, D |
+| T5 | API CHK007 — CMV confirmou e a gravação falhou | 2 novas tentativas (250 ms, 1 s); persistindo, 503 `GRAVACAO_PENDENTE` e a confirmação fica num mapa em memória (≤ 1.000 chaves, 10 min) para o reenvio na mesma instância gravar sem chamar o CMV. `ponytail:` teto — reenvio em outra instância volta a chamar o CMV | S |
+| T6 | perf CHK018 — tempo do webhook com mídia | `baixarMidia` inline com tempo limite próprio de 4 s (`CMV_WEBHOOK_MIDIA_TIMEOUT_MS`); falha → 503 sem gravar (o CMV reenvia; idempotente). Se a doc do CMV disser que a reentrega espera menos de 5 s, o adaptador reduz esse tempo (tarefa 10.1) | P |
+| T7 | sec CHK021 — limite em `GET /midia/:id` | limitador próprio de 240/min por CNPJ (uma conversa com várias fotos carrega em rajada) | S |
+| T8 | sec CHK006 — conta desativada | `hub_chat_evento_registrar` grava a mensagem, mas só chama `hub_notificacao_enfileirar` se `"ContaMotorista".ativo` (FR-049) | S |
+| T9 | reuso CHK012 — dono do mapa código→texto | `frontend_motorista/lib/chat-api.ts` exporta `mensagemErroChat(erro)` — único dono, padrão `lib/erros-adiantamento.ts`; as telas não escrevem texto de erro | D |
+| T10 | UX CHK007 — vazio/carregando | `Skeleton` existente (`components/ui/skeleton.tsx`) com `aria-busy`; vazio: "Você ainda não conversou com nenhuma equipe. Escolha uma abaixo para começar."; erro: "Não foi possível carregar suas conversas." + "Tentar de novo" | UX |
+| T11 | UX CHK008 — abrir pelo push conversa de setor desligado/apagado | `GET …/mensagens` passa a devolver `setorNome`, `setorCor`, `podeEnviar` (a conversa abre direto pelo link sem passar pela lista); `podeEnviar=false` troca o campo de escrita pelo aviso "Essa equipe não atende mais pelo app." | UX, D |
+| T12 | UX CHK011 — termo ambíguo | "tela **Chat do app no hub**" em FR-004/FR-033 | — |
+| T13 | UX CHK012 — onde a informação já aparece | ver subseção abaixo | D |
+| T14 | UX CHK014 — acessibilidade | FR-046 (WCAG 2.1 AA): `role="log"` + `aria-live="polite"` na lista de mensagens, `aria-label` em "Anexar foto"/"Enviar mensagem", nome do setor sempre em texto (cor nunca sozinha), área tocável ≥ 44×44 px, contraste 4,5:1; conferido pelo detector impeccable e pelo E2E | UX |
+| T15 | (derivada da T8) — título do push | título fixo "Nova resposta no chat" e corpo "Toque para ver a mensagem.": o `Aviso` nasce dentro da RPC do webhook, que não conhece o nome do setor (vive no CMV); passar o nome exigiria uma ida extra ao banco ou ao cache antes da RPC. Ao tocar, o app abre a conversa do setor certo pelo `link_push` | P, D |
+
+Decisões do operador viradas em desenho:
+
+- **Fotos (6)**: compressão no app (`lib/imagem-compressao.ts`: `createImageBitmap` + canvas, lado
+  maior ≤ 1600 px, JPEG qualidade 0,82 → 0,5 em passos de 0,08 até ≤ 300 KB). Servidor: 5 MB por foto
+  (inalterado) e teto total `CMV_CHAT_MIDIA_TETO_BYTES` (padrão 2 GB), contado por uma linha única
+  `ChatMidiaUso` mantida por gatilho em `ChatMensagem.midia_bytes` — sem varrer o disco. Arquivo
+  gravado **antes** da chamada ao CMV e apagado se o envio falhar.
+- **Webhook (7)**: FR-050 — `autenticarWebhook` aceita os dois modos; o modo vem da doc (tarefa 10.1).
+- **Cliente antigo (8)**: fora desta entrega (inalterado).
+- **Monitoração (9)**: `GET /api/v1/hub/chat-app/canais` ganha `pedidoMaisAntigoEm`, `webhookUltimoEm`,
+  `midiaUsoBytes`, `midiaTetoBytes`; `lib/cmv-alerta.js` avalia os 3 motivos do FR-047 no ciclo do
+  worker (só a instância com o lease) e envia por **`lib/resend-email.js`** — o caminho de e-mail que o
+  backend já usa em produção (HTTPS; o próprio arquivo registra por que não SMTP). Reusar evita
+  dependência nova (`nodemailer` só existe no pacote do robô). Destinatário em `CMV_ALERTA_EMAIL`
+  (configuração do serviço; ausente = só log). Um e-mail por motivo a cada 6 h, carimbo em
+  `CmvSyncControle`.
+- **Acessibilidade (10)**: FR-046.
+- **Conexão do CMV (11)**: tarefa 10.1, bloqueada pela documentação.
+
+### Onde a informação já aparece hoje (regra "Propor UI nova" do CLAUDE.md)
+
+| Informação nova | Onde algo parecido já aparece | Decisão |
+|---|---|---|
+| Não lidas do chat | selo de "Notificações" na barra inferior (`components/bottom-nav.tsx`, conta `NotificacaoMotorista`) e `NotificacoesCard` na home (`app/(app)/movimento/page.tsx`) | o canal `chat` **não** grava `NotificacaoMotorista` (Decision 11), então não há dupla contagem; o número de não lidas do chat aparece **só** no card "Fale com a Movee" da home e por conversa na lista. A barra inferior não ganha item (continua com 4) |
+| Resposta da equipe como aviso | tela "Avisos" do hub (`frontend_v2/app/hub/dashboard/avisos`) lista `Aviso` | listagem exclui `categoria=chat` (conteúdo da conversa não vaza para lá) |
+| Situação de horário do setor | nenhum lugar do app/hub mostra horário do CMV hoje | rótulo único montado no servidor (FR-007), mesmo texto no app e no hub |
+| Contagens de canais | nenhuma tela mostra contato do CMV hoje | só na tela Chat do app no hub |
+
+Vocabulário: "Fale com a Movee" (entrada), "equipe" (setor visto pelo motorista), "não lidas"
+(mesma palavra do `aria-label` do selo existente: "N notificações não lidas").
+
+### Arquivos acrescentados ao Project Structure por este adendo
+
+`frontend_motorista/lib/imagem-compressao.ts` (+ `.test.ts`); `backend/lib/cmv-alerta.js` (+
+`tests/hub-cmv-alerta-unit.test.js`); `infra/hub/testes/hub-chat-motorista-db.sh`; tabelas `ChatEnvio`
+e `ChatMidiaUso` e colunas `ContaMotoristaCmv.prioridade`, `ChatMensagem.midia_bytes`,
+`CmvSyncControle.webhook_ultimo_em`/`alerta_*` na mesma 0136 (data-model.md).
 
 ## Paradas do operador (rito de produção — fora da execução autônoma)
 
 1. Fornecer a **documentação oficial da API do CMV** (canal API/WebChat) — destrava o adaptador real.
 2. Criar a conexão do app e o webhook no CMV; definir `CMV_CHAT_BASE_URL`, `CMV_CHAT_TOKEN`,
-   `CMV_WEBHOOK_SEGREDO` na configuração do serviço.
+   `CMV_WEBHOOK_SEGREDO`, `CMV_ALERTA_EMAIL` e (opcional) `CMV_CHAT_MIDIA_TETO_BYTES` na configuração do serviço.
 3. Confirmar o ponto de montagem do volume `envio_massa_hub_uploads` no serviço de produção
    (o chat grava em `<uploads>/chat/`).
 4. Aplicar a 0136 no banco do hub de produção e habilitar o módulo `chat_app` em `ModuloEntidade`

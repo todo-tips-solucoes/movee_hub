@@ -22,8 +22,8 @@
 ## Dívida de duplicação declarada
 
 - [x] CHK010 - A duplicação que permanece (chamadas antigas ao CMV no envio em massa; 11 cópias de `resolverContexto`) está declarada como fora desta entrega? [Rastreabilidade, Spec §Restrições, §Fora do escopo; Plan §Fora desta entrega] {auto}
-- [ ] CHK011 - A convivência de dois clientes do CMV (legado em `server.js` e a porta nova) é aceita pelo dono do produto como dívida, com critério de quando migrar? Não há gatilho de migração definido. [Risco, Plan §Fora desta entrega] {humano}
-- [ ] CHK012 - Os textos ao motorista por código de erro estão definidos num lugar único compartilhado pelo app, ou cada tela os replica? O contrato define a tabela, mas não o módulo dono no frontend. [Gap, contracts/motorista-chat.md §Textos do app por código; Plan §Project Structure `lib/chat-api.ts`] {auto}
+- [x] CHK011 - A convivência de dois clientes do CMV (legado em `server.js` e a porta nova) é aceita pelo dono do produto como dívida, com critério de quando migrar? Não há gatilho de migração definido. [Risco, Plan §Fora desta entrega] {humano} — **fechado 2026-12-07: decisão 8 do PLANO (migração em frente separada, com testes próprios)** (plan.md §Adendo pós-checklist; tasks.md)
+- [x] CHK012 - Os textos ao motorista por código de erro estão definidos num lugar único compartilhado pelo app, ou cada tela os replica? O contrato define a tabela, mas não o módulo dono no frontend. [Gap, contracts/motorista-chat.md §Textos do app por código; Plan §Project Structure `lib/chat-api.ts`] {auto} — **fechado 2026-12-07: T9** (plan.md §Adendo pós-checklist; tasks.md)
 
 ## Notes
 

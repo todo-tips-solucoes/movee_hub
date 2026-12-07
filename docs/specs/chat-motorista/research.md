@@ -210,7 +210,8 @@ dirá; deixar no adaptador evita reescrever a rota.
 3. o worker inclui `url` no payload quando `link_push` existe; o service worker do app
    (`frontend_motorista/app/sw.ts:101-138`) usa `payload.url` se passar em `linkPermitido`
    (`lib/notificacao-link.ts`, que ganha o padrão `/chat/...`), senão cai em `/avisos/<id>` como hoje.
-Texto do push **sem conteúdo da conversa**: título "<Setor> respondeu", corpo "Toque para ver a
+Texto do push **sem conteúdo da conversa**: título fixo "Nova resposta no chat" (revisto em
+2026-12-07 — plan.md §Adendo T15; antes "<Setor> respondeu"), corpo "Toque para ver a
 mensagem." — o `"Aviso"` é legível na tela de avisos do hub (`aviso_select_por_escopo`,
 `0061:162-165`), então copiar a mensagem para lá vazaria a conversa; a listagem do hub
 (`routes/hub-avisos.js:238`) passa a excluir `categoria = chat`.

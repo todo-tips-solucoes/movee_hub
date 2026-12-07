@@ -36,7 +36,9 @@ Rate limit leitura (120/min por CNPJ). Só setores habilitados (FR-011/FR-009).
 
 ### Response (200)
 
-`{ conversas: ConversaResumo[] }`, ordenado por `ultimaEm` desc.
+`{ conversas: ConversaResumo[], setoresHabilitados: number }`, ordenado por `ultimaEm` desc.
+`setoresHabilitados` = quantos setores o app pode mostrar agora (o card da home usa este número para
+aparecer/sumir — FR-009 — e soma `naoLidas` para o contador, numa chamada só).
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -57,8 +59,10 @@ Polling do app usa `desde=<último id>` (FR-021). Conversa inexistente → `{ me
 
 ### Response (200)
 
-`{ mensagens: Mensagem[], encerrada: boolean, encerradaPor: string|null, encerradaEm: ISO|null }`,
-em ordem crescente de `id`.
+`{ mensagens: Mensagem[], encerrada: boolean, encerradaPor: string|null, encerradaEm: ISO|null,
+setorNome: string, setorCor: string, podeEnviar: boolean }`, em ordem crescente de `id`. `setorNome`/
+`setorCor`/`podeEnviar` seguem as mesmas regras de `ConversaResumo` (a conversa abre direto pelo link
+do push sem passar pela lista — FR-045).
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -82,12 +86,18 @@ Body JSON `{ ate: number }` → 204. Marca como lidas as mensagens da equipe/sis
 
 | Field | Type | Required | Validation |
 |-------|------|----------|------------|
+| chave | string | yes | UUID v4 (`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`), gerada pelo app por rascunho (FR-043) |
 | texto | string | se não houver imagem | `trim`, 1..2000 |
 | imagem | file | se não houver texto | JPEG/PNG/WebP por magic bytes (`detectarImagem`), ≤ 5 MB; `Content-Type` declarado ignorado |
 
-Ordem: rate limit → setor ∈ habilitados (cache) → validação → `garantirCanal` → preparar conversa →
-abrir atendimento se preciso → `enviarTexto`/`enviarImagem` → gravar imagem no volume → registrar
-mensagem. Nada é gravado como enviado antes da confirmação do CMV (FR-024).
+Ordem: rate limit → multer → validação (`setorId`, `chave`, texto/imagem) → confirmação pendente em
+memória para a `chave`? (sim → pula para registrar — FR-044) → setor ∈ habilitados (cache) →
+`hub_chat_envio_iniciar` (confere `habilitado` no banco; `ja_enviada` → 201 com a mensagem gravada;
+`em_andamento` → 409) → se imagem: teto de armazenamento e gravação do arquivo → `garantirCanal` →
+abrir atendimento se preciso → `enviarTexto`/`enviarImagem` (com `chaveIdempotencia`) → registrar
+mensagem (+2 tentativas). Orçamento total de 25 s. Falha do CMV: `negocio` ou indisponível sem
+timeout → `hub_chat_envio_encerrar(descartar)`; timeout → `incerto`; arquivo apagado nos dois casos.
+Nada é gravado como enviado antes da confirmação do CMV (FR-024).
 
 ### Response (201)
 
@@ -99,16 +109,20 @@ correspondente já está gravada e vem no próximo `?desde`.
 | Status | Code | Description |
 |--------|------|-------------|
 | 403 | SETOR_INDISPONIVEL | setor não habilitado/inexistente (FR-011; inclui setor desligado com conversa antiga) |
+| 409 | ENVIO_EM_ANDAMENTO | mesma `chave` com envio iniciado há < 30 s (FR-043) |
 | 413 | IMAGEM_GRANDE | acima de 5 MB |
+| 422 | CHAVE_INVALIDA | `chave` ausente/fora do formato ou de outra conversa (sem distinguir — anti-oráculo) |
 | 422 | TEXTO_INVALIDO | vazio ou > 2000 |
 | 422 | IMAGEM_INVALIDA | tipo não permitido / disfarçado |
 | 429 | LIMITE_MENSAGENS | acima de 20/min |
 | 422 | CMV_RECUSOU | regra de negócio do CMV (`mensagem` saneada vai em `motivo`) |
-| 503 | CMV_INDISPONIVEL | timeout/5xx/credencial/contrato a confirmar |
+| 503 | CMV_INDISPONIVEL | timeout/5xx/credencial/contrato a confirmar/orçamento de 25 s estourado |
+| 503 | GRAVACAO_PENDENTE | CMV confirmou, gravação local falhou 3× (FR-044) |
+| 503 | ARMAZENAMENTO_CHEIO | teto de fotos do chat atingido (FR-048) |
 
 ## GET /motorista/chat/midia/:mensagemId
 
-`mensagemId` inteiro (senão 404). RPC confere a posse. 200 com bytes, `Content-Type` do banco,
+`mensagemId` inteiro (senão 404). Rate limit próprio de 240/min por CNPJ. RPC confere a posse. 200 com bytes, `Content-Type` do banco,
 `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=300` (reuso de `enviarFoto`,
 agora em `lib/imagem.js`). Arquivo ausente → 404 `MIDIA_NAO_ENCONTRADA`.
 
@@ -122,3 +136,11 @@ agora em `lib/imagem.js`). Arquivo ausente → 404 `MIDIA_NAO_ENCONTRADA`.
 | IMAGEM_GRANDE / IMAGEM_INVALIDA | Envie uma foto JPG, PNG ou WebP de até 5 MB. |
 | CMV_INDISPONIVEL / INDISPONIVEL / rede | Não foi possível enviar agora. Tente de novo. |
 | CMV_RECUSOU | `motivo` recebido, ou o texto acima se vazio |
+| ENVIO_EM_ANDAMENTO | Sua mensagem ainda está sendo enviada. Aguarde um instante. |
+| GRAVACAO_PENDENTE | Sua mensagem chegou à equipe e vai aparecer aqui em instantes. |
+| ARMAZENAMENTO_CHEIO | Não foi possível enviar fotos agora. Envie só texto ou tente mais tarde. |
+| CHAVE_INVALIDA | Não foi possível enviar agora. Tente de novo. |
+
+Dono único do mapa: `mensagemErroChat(erro)` em `frontend_motorista/lib/chat-api.ts` (FR-045; padrão
+`lib/erros-adiantamento.ts`). `GRAVACAO_PENDENTE` limpa o campo de escrita (a mensagem foi entregue);
+os demais preservam texto e foto (FR-024).

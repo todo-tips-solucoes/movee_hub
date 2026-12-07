@@ -17,6 +17,9 @@ transporte real dentro de `lib/cmv-client.js` muda — banco, fila, hub, app e r
 | `CMV_WEBHOOK_SEGREDO` | sim (rota ativa) | segredo atual do webhook |
 | `CMV_WEBHOOK_SEGREDO_ANTERIOR` | não | aceito durante a troca (FR-041-INFRA-KEY) |
 | `CMV_SIMULADOR_EVIDENCIA` | não | arquivo JSONL de evidência do simulador (testes/E2E) |
+| `CMV_WEBHOOK_MIDIA_TIMEOUT_MS` | não | padrão 4000 — tempo limite de `baixarMidia` no webhook |
+| `CMV_CHAT_MIDIA_TETO_BYTES` | não | padrão 2147483648 (2 GB) — FR-048 |
+| `CMV_ALERTA_EMAIL` | não | destinatário dos alertas do FR-047; ausente = só log |
 
 Sem `CMV_WEBHOOK_SEGREDO` a rota do webhook responde 503 e loga uma vez no boot. Modo `simulador`
 com `NODE_ENV=production` → integração desligada (todas as operações = indisponível) e log de alerta.
@@ -55,8 +58,8 @@ Nunca carrega corpo de requisição, URL com credencial nem o token.
 | `criarContato({chaveExterna, nome})` | `nome` = `montarNomeContato()` | `{contatoRef}` | worker |
 | `atualizarContato({contatoRef, nome})` | | `void` | worker |
 | `abrirAtendimento({contatoRef, setorId})` | | `{atendimentoRef}` | rota de envio (FR-015) |
-| `enviarTexto({atendimentoRef, texto})` | texto 1..2000 | `{cmvMensagemId, enviadaEm}` | rota de envio |
-| `enviarImagem({atendimentoRef, buffer, mime, texto?})` | mime ∈ jpeg/png/webp | `{cmvMensagemId, enviadaEm}` | rota de envio |
+| `enviarTexto({atendimentoRef, texto, chaveIdempotencia})` | texto 1..2000; `chaveIdempotencia` uuid repassada ao CMV se a API aceitar **[a confirmar]** | `{cmvMensagemId, enviadaEm}` | rota de envio |
+| `enviarImagem({atendimentoRef, buffer, mime, texto?, chaveIdempotencia})` | mime ∈ jpeg/png/webp | `{cmvMensagemId, enviadaEm}` | rota de envio |
 | `baixarMidia({midiaRef})` | ref vinda de um evento | `{buffer, mime}` (≤ 5 MB; tipo conferido por `detectarImagem`) | webhook |
 | `autenticarWebhook(req)` | requisição crua | `boolean` (tempo constante, segredo atual ou anterior) | webhook |
 | `normalizarEvento(req)` | requisição crua | `EventoCmv` | webhook |

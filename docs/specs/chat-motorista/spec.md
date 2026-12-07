@@ -43,6 +43,16 @@ segurança, escalabilidade e performance**. Um requisito que fira um deles bloqu
   documentação oficial da API do CMV (canal API/WebChat) vira bloqueio humano **apenas** quando a
   tarefa do adaptador real for executada (dec-011).
 
+### Decisões do operador após o checklist (2026-12-07, PLANO.md decisões 6–11)
+
+Registradas como decisões, não perguntas: compressão da foto no aparelho e teto de 2 GB (FR-013,
+FR-048); webhook com HMAC se o CMV oferecer, senão segredo fixo com risco aceito no PR (FR-050);
+cliente antigo do CMV no `server.js` fora desta entrega; monitoração com painel, logs sem PII e alerta
+por e-mail (FR-047); WCAG 2.1 AA (FR-046); tipo de conexão do CMV a confirmar com a documentação
+(requisito: canal de API que mantém a tela própria aprovada, não widget WebChat — FR-036). As lacunas
+técnicas do checklist foram fechadas pelo agente (FR-011, FR-043–FR-045, FR-049, SC-005; detalhe e
+racional em `tasks.md`).
+
 ## User Scenarios & Testing
 
 ### User Story 1 - Motorista conversa com um setor pelo app (Priority: P1)
@@ -191,8 +201,8 @@ reflete as contagens.
 - **Texto vazio ou acima do limite** → botão de enviar desabilitado no app e recusa no servidor.
 - **CPF nos registros**: nenhum log, resposta ao app, resposta ao hub, mensagem de erro ou trilha de
   auditoria contém CPF.
-- **Conta de motorista desativada**: não pode enviar mensagens (sessão do app já recusa); o contato no
-  CMV não é apagado na v1.
+- **Conta de motorista desativada**: não pode enviar mensagens (sessão do app já recusa); respostas a
+  atendimentos já abertos continuam gravadas, mas sem push (FR-049); o contato no CMV não é apagado na v1.
 - **Motorista abre a conversa em dois aparelhos**: ambos veem as mesmas mensagens (o histórico é do
   servidor, não do aparelho).
 
@@ -208,7 +218,7 @@ reflete as contagens.
   "aparece no app"; nome, cor e horário MUST ser sempre os do CMV.
 - **FR-003**: Setor presente no CMV e ainda não configurado no hub MUST ser tratado como **oculto** no
   app e exibido como **Novo** na tela do hub até ser salvo pela primeira vez.
-- **FR-004**: A tela Chat do app MUST exigir uma permissão própria de configuração do chat do app;
+- **FR-004**: A tela **Chat do app no hub** MUST exigir uma permissão própria de configuração do chat do app;
   leitura e gravação sem essa permissão MUST ser negadas no servidor.
 - **FR-005**: Cada gravação da configuração MUST registrar auditoria com usuário, data/hora e, por
   setor alterado, o estado anterior e o novo.
@@ -226,11 +236,14 @@ reflete as contagens.
   identificador de motorista, contato ou atendimento vindo do app MUST ser aceito como prova de
   identidade.
 - **FR-011**: O sistema MUST recusar envio para setor que não esteja na lista de setores habilitados no
-  momento do envio.
+  momento do envio. A chave "aparece no app" é conferida **no banco a cada envio** (desligar vale na
+  hora em todas as instâncias); a existência do setor no CMV vem da lista em cache (≤ 60 s).
 - **FR-012**: O motorista MUST poder enviar mensagens de texto de 1 a 2.000 caracteres.
 - **FR-013**: O motorista MUST poder enviar uma imagem por mensagem (JPEG, PNG ou WebP, até 5 MB),
   com tipo verificado pelo conteúdo do arquivo no servidor; outros tipos (áudio, vídeo, documento) MUST
-  ser recusados.
+  ser recusados. O app MUST comprimir a foto no próprio aparelho antes de enviar (lado maior ≤ 1600 px,
+  alvo ≤ 300 KB, re-codificação em JPEG que descarta metadados EXIF/localização), sem biblioteca nova
+  (decisão 6 do PLANO).
 - **FR-014**: O sistema MUST limitar o envio por motorista (padrão: 20 mensagens por minuto) e recusar o
   excedente com mensagem amigável.
 - **FR-015**: Ao enviar, o sistema MUST abrir um atendimento no setor escolhido do CMV vinculado ao
@@ -278,8 +291,9 @@ reflete as contagens.
 - **FR-032**: A carga inicial das contas já existentes MUST enfileirar cada conta uma única vez e ser
   processada em ritmo limitado (padrão: no máximo 1 conta por segundo); o disparo em produção é ato do
   operador.
-- **FR-033**: A tela Chat do app MUST exibir as contagens de canais: com canal criado, na fila, com
-  erro e com CPF pendente, com a frase "Criado sozinho a cada cadastro, com o nome completo e o CPF do
+- **FR-033**: A tela **Chat do app no hub** MUST exibir as contagens de canais: com canal criado, na fila, com
+  erro e com CPF pendente, além da idade do pedido mais antigo na fila e da hora do último aviso
+  recebido do CMV (FR-047), com a frase "Criado sozinho a cada cadastro, com o nome completo e o CPF do
   motorista.".
 - **FR-034**: Se o motorista enviar a primeira mensagem antes de o seu canal existir, o sistema MUST
   garantir o canal pelo mesmo processo de criação (sem caminho paralelo) antes de abrir o atendimento.
@@ -313,6 +327,38 @@ reflete as contagens.
 - **FR-042-INFRA-REFRESH**: A credencial de acesso ao CMV é estática e configurada no servidor; não há
   renovação periódica nesta feature. Credencial recusada pelo CMV MUST ser tratada como
   indisponibilidade e registrada (sem expor a credencial).
+
+**Requisitos fechados após o checklist (decisões 6–11 do PLANO e lacunas técnicas — tasks.md)**
+
+- **FR-043**: O envio do app MUST carregar uma chave de idempotência gerada no aparelho por rascunho
+  (reusada ao tentar de novo o mesmo rascunho). Reenvio de chave já confirmada devolve a mensagem já
+  gravada sem nova chamada ao CMV; chave com envio em andamento há menos de 30 s é recusada com
+  "Sua mensagem ainda está sendo enviada. Aguarde um instante."; a chave é repassada à porta do CMV
+  para deduplicação do lado de lá quando a API oferecer **[a confirmar]**.
+- **FR-044**: Se o CMV confirmar o envio e a gravação local falhar, o sistema MUST tentar gravar de novo
+  (2 tentativas) e, persistindo a falha, responder ao app que a mensagem chegou à equipe e vai aparecer
+  em instantes, guardando a confirmação para que o reenvio do mesmo rascunho na mesma instância grave
+  sem chamar o CMV de novo.
+- **FR-045**: O app MUST ter estados definidos para lista de conversas vazia, carregamento (lista e
+  conversa), erro de carregamento com "Tentar de novo", envio em andamento ("Enviando…") e conversa de
+  setor desligado ou apagado aberta pela notificação (histórico visível, campo de escrita trocado pelo
+  aviso "Essa equipe não atende mais pelo app.").
+- **FR-046**: O app (lista, conversa, ponto de entrada) e a tela Chat do app no hub MUST atender
+  WCAG 2.1 nível AA (decisão 10 do PLANO): contraste, rótulo acessível em todo botão de ícone, mensagem
+  nova anunciada a leitor de tela, cor do setor nunca como único identificador, foco visível, área
+  tocável ≥ 44×44 px.
+- **FR-047**: Monitoração (decisão 9 do PLANO): registros sem dado pessoal; alerta por e-mail ao
+  endereço configurado no servidor quando (a) o número de contas com erro de canal aumentar,
+  (b) houver mensagem de motorista sem nenhum aviso do CMV recebido há mais de 2 h, ou (c) o
+  armazenamento de fotos passar de 80 % ou atingir o teto — no máximo um e-mail por motivo a cada 6 h.
+- **FR-048**: As fotos do chat MUST respeitar um teto total de armazenamento (padrão 2 GB, decisão 6);
+  no teto, foto do motorista é recusada com "Não foi possível enviar fotos agora. Envie só texto ou
+  tente mais tarde." e foto da equipe vira o texto "A equipe enviou uma foto que não pôde ser guardada.".
+- **FR-049**: Conta de motorista desativada MUST NOT receber notificação push do chat; respostas a
+  atendimentos já abertos continuam gravadas no histórico.
+- **FR-050**: A autenticação do webhook MUST usar assinatura por mensagem (HMAC com carimbo de tempo)
+  se o CMV oferecer; senão, segredo fixo com troca sem indisponibilidade (FR-041), com o risco de
+  reuso de evento por segredo vazado aceito por escrito no PR (decisão 7 do PLANO).
 
 ### Restrições decididas pelo operador (PLANO.md — como, detalhado no plan)
 
@@ -354,7 +400,9 @@ reflete as contagens.
 - **SC-004**: 100% dos envios para setores não habilitados são recusados (verificado por teste que
   forja o setor).
 - **SC-005**: Com a plataforma CMV disponível, 99% das contas novas têm o canal criado em até 5 minutos
-  após o cadastro, por qualquer um dos 7 caminhos de cadastro.
+  após o cadastro, por qualquer um dos 7 caminhos de cadastro, inclusive durante a carga inicial (contas
+  novas têm prioridade sobre a carga). Lotes de cadastro com mais de 300 contas seguem o ritmo de
+  1 conta/s (FR-032): ~1 h para 3.600 contas.
 - **SC-006**: Zero contatos duplicados no CMV para uma mesma conta, mesmo com várias instâncias do
   backend e reentregas.
 - **SC-007**: Mil motoristas abrindo a lista de setores no mesmo minuto geram no máximo uma consulta de

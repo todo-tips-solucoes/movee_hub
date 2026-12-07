@@ -61,5 +61,6 @@ detalhes: { alteracoes: [{ setorId, antes, depois }] } })` — só os itens que 
 
 ### Response (200)
 
-`{ comCanal: number, naFila: number, comErro: number, cpfPendente: number }` (FR-033). Nunca CPF,
-nome ou CNPJ de motorista.
+`{ comCanal: number, naFila: number, comErro: number, cpfPendente: number,
+pedidoMaisAntigoEm: ISO|null, webhookUltimoEm: ISO|null, midiaUsoBytes: number, midiaTetoBytes: number }`
+(FR-033, FR-047, FR-048). Fonte: RPC `hub_cmv_monitoracao()`. Nunca CPF, nome ou CNPJ de motorista.
