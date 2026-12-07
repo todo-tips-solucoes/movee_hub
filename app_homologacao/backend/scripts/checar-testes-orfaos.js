@@ -52,11 +52,27 @@ const orfaos = existem.filter((f) => !listados.has(f) && !EXIGEM_AMBIENTE.has(f)
 const fantasmas = [...listados].filter((f) => !existem.includes(f));
 
 // A suíte do hub (`test:hub:unit`) também lista um a um. Todo `tests/hub-*`
-// da suíte unit precisa estar nela; o inverso não vale (ela inclui testes
-// sem o prefixo, como os de rotas do app motorista, de propósito).
+// da suíte unit precisa estar nela. Os testes do hub SEM o prefixo ficam
+// declarados abaixo: precisam estar nela, e nenhum outro sem prefixo entra
+// sem ser declarado. Assim a lista do hub = hub-* do `test` + HUB_SEM_PREFIXO.
+const HUB_SEM_PREFIXO = new Set([
+  'tests/adiantamento-worker-unit.test.js',
+  'tests/campanha-dto-unit.test.js',
+  'tests/envio-gate-unit.test.js',
+  'tests/lancamento-externo-unit.test.js',
+  'tests/lancamento-externo-xlsx-nativo.test.js',
+  'tests/motorista-adiantamento-rotas-unit.test.js',
+  'tests/motorista-campanhas-rotas-unit.test.js',
+  'tests/motorista-push-rotas-unit.test.js',
+  'tests/motorista-refresh-rele-banco-unit.test.js',
+  'tests/xlsx-import-core-equivalencia.test.js',
+]);
 const scriptHub = require(path.join(RAIZ, 'package.json')).scripts['test:hub:unit'] || '';
 const listadosHub = new Set(scriptHub.match(/tests\/[A-Za-z0-9._-]+\.test\.js/g) || []);
-const foraDoHub = [...listados].filter((f) => f.startsWith('tests/hub-') && !listadosHub.has(f));
+const foraDoHub = [...listados, ...HUB_SEM_PREFIXO]
+  .filter((f) => (f.startsWith('tests/hub-') || HUB_SEM_PREFIXO.has(f)) && !listadosHub.has(f))
+  .filter((f, i, a) => a.indexOf(f) === i);
+const naoDeclaradosHub = [...listadosHub].filter((f) => !f.startsWith('tests/hub-') && !HUB_SEM_PREFIXO.has(f));
 const fantasmasHub = [...listadosHub].filter((f) => !existem.includes(f));
 
 let erro = false;
@@ -78,6 +94,12 @@ if (foraDoHub.length) {
   console.error(`\n${foraDoHub.length} teste(s) do hub na suite unit mas FORA do "test:hub:unit":`);
   foraDoHub.forEach((f) => console.error(`   ${f}`));
   console.error('\n  -> acrescente ao script "test:hub:unit" do package.json\n');
+}
+if (naoDeclaradosHub.length) {
+  erro = true;
+  console.error(`\n${naoDeclaradosHub.length} teste(s) sem prefixo hub- no "test:hub:unit" mas FORA de HUB_SEM_PREFIXO:`);
+  naoDeclaradosHub.forEach((f) => console.error(`   ${f}`));
+  console.error('\n  -> acrescente a HUB_SEM_PREFIXO deste arquivo (ou renomeie para hub-*)\n');
 }
 if (fantasmasHub.length) {
   erro = true;
