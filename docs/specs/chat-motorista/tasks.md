@@ -81,34 +81,34 @@ Ref: data-model.md (integral). Arquivo único `MIG/0136_chat_motorista.sql`. Pad
 
 ### 2.1 Tabelas, RLS e RBAC `[C]`
 
-- [ ] 2.1.1 Cabeçalho: objetivo, link para `docs/specs/chat-motorista/`, e a frase literal da revogação do CPF (data-model.md, 2º parágrafo).
-- [ ] 2.1.2 Criar `ChatAppConfig`, `ContaMotoristaCmv` (+ índice parcial), `CmvSyncControle`, `CmvWebhookEvento` com as colunas/CHECKs/FKs de data-model.md; semear `ChatAppConfig(1)` e `CmvSyncControle(1)` com `ON CONFLICT DO NOTHING`.
-- [ ] 2.1.3 Cada tabela nova: `ENABLE ROW LEVEL SECURITY`, nenhuma `POLICY`, `REVOKE ALL … FROM PUBLIC, anon, authenticated`.
-- [ ] 2.1.4 `hub_jwt_cmv_sync_worker()` e `hub_jwt_cmv_webhook()` no padrão de `hub_jwt_push_worker()`.
-- [ ] 2.1.5 Módulo `chat_app` ("Chat do app"), permissão `chat_app.configurar`, vínculo a `admin_entidade` (padrão 0127:524-540, `ON CONFLICT DO NOTHING`); **não** inserir em `ModuloEntidade`.
+- [x] 2.1.1 Cabeçalho: objetivo, link para `docs/specs/chat-motorista/`, e a frase literal da revogação do CPF (data-model.md, 2º parágrafo).
+- [x] 2.1.2 Criar `ChatAppConfig`, `ContaMotoristaCmv` (+ índice parcial), `CmvSyncControle`, `CmvWebhookEvento` com as colunas/CHECKs/FKs de data-model.md; semear `ChatAppConfig(1)` e `CmvSyncControle(1)` com `ON CONFLICT DO NOTHING`.
+- [x] 2.1.3 Cada tabela nova: `ENABLE ROW LEVEL SECURITY`, nenhuma `POLICY`, `REVOKE ALL … FROM PUBLIC, anon, authenticated`.
+- [x] 2.1.4 `hub_jwt_cmv_sync_worker()` e `hub_jwt_cmv_webhook()` no padrão de `hub_jwt_push_worker()`.
+- [x] 2.1.5 Módulo `chat_app` ("Chat do app"), permissão `chat_app.configurar`, vínculo a `admin_entidade` (padrão 0127:524-540, `ON CONFLICT DO NOTHING`); **não** inserir em `ModuloEntidade`.
 
 ### 2.2 Outbox de contatos `[C]`
 
-- [ ] 2.2.1 `hub_cmv_contato_enfileirar(p_conta_id int)` conforme data-model; `REVOKE ALL FROM PUBLIC`, sem GRANT.
-- [ ] 2.2.2 Os 3 gatilhos `AFTER … FOR EACH ROW` da tabela "Gatilhos" de data-model.md (em `ContaMotorista`, só quando `nome`, `telefone` ou `ativo` mudou — `IS DISTINCT FROM`).
-- [ ] 2.2.3 `hub_cmv_contato_reivindicar(p_lease uuid, p_limite int)` exatamente como data-model, com `-- guarda:G-CPF-CLAIM` na checagem da claim e `-- guarda:G-GRUPO` no filtro de grupo.
-- [ ] 2.2.4 `hub_cmv_contato_registrar(...)`, `hub_cmv_contato_carga_inicial()`, `hub_cmv_saude()`, `hub_cmv_alerta_registrar(...)`, `hub_cmv_expurgar()` conforme data-model (`hub_cmv_saude`/`alerta`/`expurgar` aceitam a claim do worker; `hub_cmv_saude` também `hub_adiantamento_tem_permissao('chat_app.configurar')`).
+- [x] 2.2.1 `hub_cmv_contato_enfileirar(p_conta_id int)` conforme data-model; `REVOKE ALL FROM PUBLIC`, sem GRANT.
+- [x] 2.2.2 Os 3 gatilhos `AFTER … FOR EACH ROW` da tabela "Gatilhos" de data-model.md (em `ContaMotorista`, só quando `nome`, `telefone` ou `ativo` mudou — `IS DISTINCT FROM`).
+- [x] 2.2.3 `hub_cmv_contato_reivindicar(p_lease uuid, p_limite int)` exatamente como data-model, com `-- guarda:G-CPF-CLAIM` na checagem da claim e `-- guarda:G-GRUPO` no filtro de grupo.
+- [x] 2.2.4 `hub_cmv_contato_registrar(...)`, `hub_cmv_contato_carga_inicial()`, `hub_cmv_saude()`, `hub_cmv_alerta_registrar(...)`, `hub_cmv_expurgar()` conforme data-model (`hub_cmv_saude`/`alerta`/`expurgar` aceitam a claim do worker; `hub_cmv_saude` também `hub_adiantamento_tem_permissao('chat_app.configurar')`).
 
 ### 2.3 Webhook, push e config do hub `[C]`
 
-- [ ] 2.3.1 `hub_cmv_webhook_registrar(p_evento_id text, p_telefones text[], p_push boolean)` exatamente como data-model, com `-- guarda:G-WEBHOOK-CLAIM` na checagem da claim e `-- guarda:G-IDEMP-WEBHOOK` no `INSERT … ON CONFLICT DO NOTHING`; push por `hub_notificacao_enfileirar` (assinatura de 8 args **inalterada**), título e corpo de spec.md §Textos, `link` NULL.
-- [ ] 2.3.2 `hub_chat_app_config()` e `hub_chat_app_config_salvar(p_setor_ids int[], p_saudacao text)` conforme data-model (erro `VALIDACAO` com `ERRCODE='22023'`; permissão negada `42501`).
-- [ ] 2.3.3 GRANT/REVOKE exatamente como a seção "GRANT" de data-model; `SET search_path = public, pg_temp` em toda função.
+- [x] 2.3.1 `hub_cmv_webhook_registrar(p_evento_id text, p_telefones text[], p_push boolean)` exatamente como data-model, com `-- guarda:G-WEBHOOK-CLAIM` na checagem da claim e `-- guarda:G-IDEMP-WEBHOOK` no `INSERT … ON CONFLICT DO NOTHING`; push por `hub_notificacao_enfileirar` (assinatura de 8 args **inalterada**), título e corpo de spec.md §Textos, `link` NULL.
+- [x] 2.3.2 `hub_chat_app_config()` e `hub_chat_app_config_salvar(p_setor_ids int[], p_saudacao text)` conforme data-model (erro `VALIDACAO` com `ERRCODE='22023'`; permissão negada `42501`).
+- [x] 2.3.3 GRANT/REVOKE exatamente como a seção "GRANT" de data-model; `SET search_path = public, pg_temp` em toda função.
 
 ### 2.4 Teste de banco `T/hub-chat-motorista-db.sh` `[C]`
 
-- [ ] 2.4.1 Copiar a estrutura de `T/hub-campanhas-db.sh` (sobe `hub-test-*`, aplica migrations por `infra/hub/scripts/migrate.sh`, claims por `set_config('request.jwt.claims', …)`), `PASS/FAIL` por caso, exit ≠ 0 se algum falhar.
-- [ ] 2.4.2 Idempotência: 0136 aplicada 2× sem erro; `SchemaMigration` 1 linha.
-- [ ] 2.4.3 Fila: INSERT direto em `ContaMotorista` (caminho só-SQL) → 1 linha `pendente prioridade 1`; UPDATE de `nome`/`telefone` e CPF por `hub_entregador_documento_gravar` → `pendente`; UPDATE de outra coluna → sem efeito; vínculo tardio `Entregador.motorista_id` → `pendente`; carga inicial → `prioridade 0` sem rebaixar existentes; reivindicação devolve prioridade 1 antes de 0; 2ª reivindicação com outro token durante o lease → vazio; conta fora do grupo → `inelegivel`; sem telefone → `sem_telefone`; `ativo=false` → `inelegivel`; `registrar` com lease errado → nada muda; 8ª falha → `erro`; `CONTATO_SEM_ID` → `erro` direto; `reprocessar` volta a `pendente`.
-- [ ] 2.4.4 CPF: `hub_cmv_contato_reivindicar` sem claim e com claim `motorista_cnpj` → 42501; `SELECT` direto em `ContaMotoristaCmv`/`CmvWebhookEvento` como `authenticated` → negado; `hub_cmv_saude()` sem coluna de nome/CPF/telefone.
-- [ ] 2.4.5 Webhook: sem claim → 42501; mesmo `eventoId` 2× → `push` depois `repetido`, 1 `Aviso`; `p_push=false` → `registrado`, 0 `Aviso`; telefone de 2 contas → `ambiguo` e `push_ambiguo+1`; telefone sem conta → `sem_vinculo`; conta inativa → `sem_vinculo`; 2º push da mesma conta em < 2 min (outro `eventoId`) → `cooldown`; `webhook_ultimo_em` atualizado em todos; chamadores antigos de `hub_notificacao_enfileirar` seguem gravando `NotificacaoMotorista`.
-- [ ] 2.4.6 Config: sem permissão → 42501; ids repetidos/negativos/51 itens/saudação vazia ou 1001 chars → `VALIDACAO`; salvar devolve `antes`/`depois`.
-- [ ] 2.4.7 Rodar o driver; saída resumida em `EV/db.md`; commit `feat(hub): migration 0136 do chat do motorista` (0136 + driver + evidência).
+- [x] 2.4.1 Copiar a estrutura de `T/hub-campanhas-db.sh` (sobe `hub-test-*`, aplica migrations por `infra/hub/scripts/migrate.sh`, claims por `set_config('request.jwt.claims', …)`), `PASS/FAIL` por caso, exit ≠ 0 se algum falhar.
+- [x] 2.4.2 Idempotência: 0136 aplicada 2× sem erro; `SchemaMigration` 1 linha.
+- [x] 2.4.3 Fila: INSERT direto em `ContaMotorista` (caminho só-SQL) → 1 linha `pendente prioridade 1`; UPDATE de `nome`/`telefone` e CPF por `hub_entregador_documento_gravar` → `pendente`; UPDATE de outra coluna → sem efeito; vínculo tardio `Entregador.motorista_id` → `pendente`; carga inicial → `prioridade 0` sem rebaixar existentes; reivindicação devolve prioridade 1 antes de 0; 2ª reivindicação com outro token durante o lease → vazio; conta fora do grupo → `inelegivel`; sem telefone → `sem_telefone`; `ativo=false` → `inelegivel`; `registrar` com lease errado → nada muda; 8ª falha → `erro`; `CONTATO_SEM_ID` → `erro` direto; `reprocessar` volta a `pendente`.
+- [x] 2.4.4 CPF: `hub_cmv_contato_reivindicar` sem claim e com claim `motorista_cnpj` → 42501; `SELECT` direto em `ContaMotoristaCmv`/`CmvWebhookEvento` como `authenticated` → negado; `hub_cmv_saude()` sem coluna de nome/CPF/telefone.
+- [x] 2.4.5 Webhook: sem claim → 42501; mesmo `eventoId` 2× → `push` depois `repetido`, 1 `Aviso`; `p_push=false` → `registrado`, 0 `Aviso`; telefone de 2 contas → `ambiguo` e `push_ambiguo+1`; telefone sem conta → `sem_vinculo`; conta inativa → `sem_vinculo`; 2º push da mesma conta em < 2 min (outro `eventoId`) → `cooldown`; `webhook_ultimo_em` atualizado em todos; chamadores antigos de `hub_notificacao_enfileirar` seguem gravando `NotificacaoMotorista`.
+- [x] 2.4.6 Config: sem permissão → 42501; ids repetidos/negativos/51 itens/saudação vazia ou 1001 chars → `VALIDACAO`; salvar devolve `antes`/`depois`.
+- [x] 2.4.7 Rodar o driver; saída resumida em `EV/db.md`; commit `feat(hub): migration 0136 do chat do motorista` (0136 + driver + evidência).
 
 ---
 
@@ -249,8 +249,8 @@ pergunta e encerra a onda; ninguém executa por conta própria.
 
 ### 10.1 CMV: conexão, webhook e Token da Empresa `[C]`
 
-- [ ] 10.1.1 P1 — criar a conexão Chat Externo "App Motorista" (token, página de entrada, sem "Prefiro não informar meu telefone"); informar o link `e=`.
-- [ ] 10.1.2 P2 — gerar o Token da Empresa (conferir antes que nenhuma integração depende do atual — F14) e cadastrar o webhook da conexão com a URL de contracts/cmv-webhook.md.
+- [ ] 10.1.1 P1 — (2026-12-07: conexão "App Motoristas" id 161, `externalchat_inc`, 5 setores, sem saudação e token da CONEXÃO já criados pelo operador; falta confirmar página de entrada, desligar "Prefiro não informar meu telefone" e informar o link `e=`) criar a conexão Chat Externo "App Motorista" (token, página de entrada, sem "Prefiro não informar meu telefone"); informar o link `e=`.
+- [ ] 10.1.2 P2 — (2026-12-07: Token da Empresa AINDA NÃO gerado; sem ele não há HMAC do webhook) gerar o Token da Empresa (conferir antes que nenhuma integração depende do atual — F14) e cadastrar o webhook da conexão com a URL de contracts/cmv-webhook.md.
 
 ### 10.2 Segredos, CSS e conferência real `[C]`
 
@@ -301,7 +301,7 @@ graph TD
 | Fase | Tarefas | Subtarefas | Concluídas |
 |---|---|---|---|
 | 1 | 5 | 16 | 13 |
-| 2 | 4 | 19 | 0 |
+| 2 | 4 | 19 | 19 |
 | 3 | 1 | 6 | 0 |
 | 4 | 1 | 7 | 0 |
 | 5 | 3 | 9 | 0 |
