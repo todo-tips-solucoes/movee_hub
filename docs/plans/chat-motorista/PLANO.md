@@ -143,6 +143,11 @@ banco do hub: ContaMotorista ──gatilho──▶ fila CmvContatoFila ──wo
     escolhidos na conexão Chat Externo com a API Atualizar Conexão (`queueIds` substitui a lista;
     com 2 ou mais setores a saudação é obrigatória). A pergunta "com qual equipe" é a da plataforma.
 
+18. **Decisões de produto do replanejamento (2026-12-07):** D1 o toque no push abre direto a página do
+    Chat Externo (ajuste no service worker); D2 subtítulo do card "Converse com as equipes da Movee";
+    D3 telefone de mais de uma conta → sem push, contado no painel; D4 o cartão de entrada é estilizado
+    só por `.custom-css-chat-entrada*` (classe que a doc diz existir só no link de entrada do canal).
+
 ## Execução agêntica (depois do sim)
 
 Pipeline `/feature-00c` com especialistas: specify → clarify → plan → checklist → tasks → ondas
