@@ -110,6 +110,8 @@ banco do hub: ContaMotorista ──gatilho──▶ fila CmvContatoFila ──wo
    2026-12-07: 22 GB livres (86%).
 7. **Webhook:** assinatura por mensagem (HMAC) se o CMV oferecer; se não oferecer, segredo fixo com
    troca sem indisponibilidade, e o risco fica aceito por escrito no PR.
+   *Atualização 2026-12-07:* a documentação oferece — `X-Assinatura-Conexao` (HMAC-SHA256 do corpo com o
+   Token da Empresa, artigo "API Listar Entregas do Webhook da Conexão"). Vale o ramo HMAC.
 8. **Dois clientes do CMV:** o chat usa o cliente novo; o envio em massa (produção) continua como está e
    migra numa entrega separada, com testes próprios.
 9. **Monitoração:** painel no hub (contas na fila, com erro, CPF pendente), registros sem dados pessoais

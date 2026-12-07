@@ -9,7 +9,7 @@
 
 O motorista conversa pelo app com setores do Chat Master Veloz (CMV); a equipe responde pela tela de
 atendimentos do CMV. O backend Express ganha: uma **porta única** para o CMV (`lib/cmv-client.js`,
-contrato real "a confirmar", simulador para testes), um **cache de setores** de 60 s com
+mapeada à doc oficial do CMV e ao contrato da API do lado do cliente, simulador para testes), um **cache de setores** de 60 s com
 single-flight e stale-if-error, rotas do app (setores, conversas, mensagens, mídia), um **webhook**
 idempotente que grava a resposta e reusa a **infra de push em produção**, uma tela de configuração no
 hub e um **worker** que cria o contato de cada motorista no CMV a partir de uma fila no banco
@@ -42,8 +42,11 @@ Movee é medido pelo operador antes da carga inicial; a 1 conta/s, 3.600 contas 
 setores no CMV hoje; volume de chat a medir após o lançamento (o desenho não depende dele: polling
 por índice e push em fila).
 
-`NEEDS CLARIFICATION` restantes: **0**. O que depende da doc oficial do CMV está isolado no adaptador
-como **[a confirmar]** (dec-011) e não bloqueia nenhuma outra parte.
+`NEEDS CLARIFICATION` restantes: **0**. Realinhado em 2026-12-07 à documentação oficial do CMV
+(skill `cmv-api`; research Decision 16): o que é documentado (contatos, setores, formato e assinatura
+do webhook, listagem de entregas) está mapeado em `contracts/cmv-porta.md`; o que depende da API do
+lado do cliente (`CONTRATO-API-CMV-CLIENTE.md`) fica isolado no transporte real (FASE 10, **aguarda
+entrega do CMV**) e não bloqueia nenhuma outra parte.
 
 ## Constitution Check
 
@@ -64,10 +67,10 @@ como **[a confirmar]** (dec-011) e não bloqueia nenhuma outra parte.
  (polling ?desde 10 s)                          │   lib/cmv-setores.js    │              │
                                                 ├─▶ (cache 60 s,          │              │
  Hub "Chat do app" ─cookie─▶ /api/v1/hub/chat-app/*  single-flight) ───▶ │ lib/cmv-     │──▶ API do CMV
-                                                │                         │ client.js    │   [a confirmar]
+                                                │                         │ client.js    │   (doc + contrato)
                                                 ├─▶ rota de envio ──────▶ │ (porta única,│
                                                 │                         │  token só no │
- CMV ──segredo──▶ /integracoes/cmv/webhook ─────┤                         │  servidor)   │
+ CMV ──HMAC─────▶ /integracoes/cmv/webhook ─────┤                         │  servidor)   │
                      │ RPC idempotente          │   lib/cmv-contato-sync  │  ou          │
                      ▼                          │   (worker 30 s, lease) ▶│ cmv-simulador│
  banco do hub: ChatConversa/ChatMensagem ──hub_notificacao_enfileirar──▶ Aviso ─▶ hub-push-worker ─▶ push
@@ -127,8 +130,8 @@ infra/hub/migrations/
 infra/hub/testes/
 ├── hub-chat-motorista-integration.sh       # NOVO — cenários 1–9 do quickstart (banco real + simulador)
 └── hub-chat-motorista-e2e-browser.sh       # NOVO — UI do app e do hub (modelo: hub-motorista-push-e2e-browser.sh / hub-campanhas-e2e-browser.sh)
-infra/hub/compose.hub.test.yml              # ALTERA — env do backend: CMV_CHAT_MODO=simulador, segredo de teste, evidência em /data
-infra/hub/.env.hub.*.example                # ALTERA — CMV_CHAT_* e CMV_WEBHOOK_SEGREDO* (sem valor)
+infra/hub/compose.hub.test.yml              # ALTERA — env do backend: CMV_CHAT_MODO=simulador, chave HMAC de teste, evidência em /data
+infra/hub/.env.hub.*.example                # ALTERA — CMV_CHAT_* e CMV_WEBHOOK_CHAVE_HMAC* (sem valor)
 
 app_homologacao/backend/
 ├── lib/
@@ -158,7 +161,7 @@ app_homologacao/backend/
     ├── hub-chat-dto-unit.test.js           # NOVO — validação, textos de sistema, nome "Equipe indisponível"
     ├── motorista-chat-rotas-unit.test.js   # NOVO — setor forjado, limites, FR-024 (nada gravado sem confirmação)
     ├── hub-chat-app-rotas-unit.test.js     # NOVO — permissão, grupo Movee, auditoria por setor
-    └── hub-cmv-webhook-unit.test.js        # NOVO — segredo atual/anterior, tempo constante, 400/401/200, idempotência
+    └── hub-cmv-webhook-unit.test.js        # NOVO — HMAC atual/anterior, tempo constante, 400/401/200, idempotência
 
 app_homologacao/frontend_motorista/
 ├── app/(app)/chat/page.tsx                 # NOVO — lista de conversas + escolher setor
@@ -183,7 +186,7 @@ Os nomes de arquivo de teste seguem a regra do verificador de órfãos (prefixo 
 
 ### Fora desta entrega (declarado)
 
-- Adaptador **real** do CMV — tarefa própria, **bloqueio humano** até a doc oficial (dec-011).
+- Adaptador **real** do CMV — FASE 10, **bloqueio humano** até o CMV entregar a API do contrato.
 - Migrar `sendTextPRO`/`internal/send` de `server.js` e as 11 cópias de `resolverContexto`.
 - Itens "Fora do escopo da v1" da spec.
 
@@ -195,7 +198,7 @@ Os nomes de arquivo de teste seguem a regra do verificador de órfãos (prefixo 
 | Retorno das RPCs | snake_case (colunas) | — | idem |
 | Backend DTO / API payload | camelCase | whitelist manual em `lib/chat-dto.js` (padrão `campanha-dto.js`, sem Zod — o backend não usa) | `contracts/*.md` |
 | Porta do CMV (interno) | camelCase | `lib/cmv-client.js` normaliza na entrada | `contracts/cmv-porta.md` |
-| Payload real do CMV | [a confirmar] | só dentro do transporte real | doc oficial do CMV |
+| Payload real do CMV | camelCase/misto do CMV | só dentro do transporte real (envio) e do normalizador (webhook) | skill `cmv-api` + `CONTRATO-API-CMV-CLIENTE.md` |
 | Frontend DTO (TS) | camelCase | tipos TS + checagem de shape nos testes com payload capturado (cenário 9) | `frontend_motorista/lib/chat-api.ts`, `frontend_v2/lib/hub/chat-app-api.ts` |
 | URL path params | `setorId` opaco `^[A-Za-z0-9_-]{1,64}$`; ids numéricos | regex na rota | `contracts/*.md` |
 | Push payload | camelCase `{avisoId, titulo, corpo, url?}` | `parsePayloadAviso` + `linkPermitido` | `app/sw.ts` |
@@ -211,20 +214,21 @@ roundtrip. Sem schema compartilhado (o repo não tem pacote de tipos comum).
 |---|---|---|
 | Motorista escreve para setor interno | setor ∈ habilitados no momento do envio | rota de envio + cache (FR-011) |
 | Personificar outro motorista | identidade só da claim `motorista_cnpj`; RPCs resolvem a conta | RPCs do app |
-| Webhook forjado/replay | segredo em tempo constante + rotação; idempotência por `cmv_mensagem_id` | rota + RPC |
+| Webhook forjado/replay | HMAC `X-Assinatura-Conexao` em tempo constante + chave anterior; idempotência por `cmv_mensagem_id` (`mensagem.id`) | rota + RPC |
 | Oráculo de erro no webhook | 401/400 sem corpo | rota |
 | CPF vazando | uma função devolve CPF, só com claim de worker; enum de erro; saneamento de mensagens do CMV; scrub da auditoria; varredura nos testes (SC-008) | 0136, worker, `cmv-client` |
 | Upload malicioso | magic bytes, 5 MB no multer antes do parse, nome gerado no servidor, `nosniff`, `Cache-Control: private` | rota + `lib/imagem.js` |
 | Abuso/DoS | rate limits por CNPJ/usuário/IP; single-flight no CMV; timeout de 10 s | rotas + cache + porta |
-| SSRF em mídia da equipe | `baixarMidia` só pela porta (host fixo `CMV_CHAT_BASE_URL`), teto de bytes e magic bytes | `cmv-client` |
+| SSRF em mídia da equipe | `baixarMidia` só pela porta (hosts de `CMV_CHAT_MIDIA_HOSTS`, `redirect: 'error'`), teto de bytes e magic bytes | `cmv-client` |
 | Conteúdo da conversa em telas de terceiros | push e `Aviso` com texto genérico; listagem do hub exclui `chat` | 0136 + `hub-avisos.js` |
 | Simulador em produção | guarda de boot (`NODE_ENV=production` + simulador = integração desligada) | `cmv-client` |
 | Dado de outro tenant no CMV | elegibilidade grupo Movee | RPC de reivindicação |
 | BOLA por `conversa_id`/`mensagem_id` (M1) | toda RPC do app confere posse pela claim, resposta igual a "não existe" | RPCs da 0136 |
 | Token em texto claro (M2) | modo real só com `https://` | `cmv-client` (boot) |
 | CPF/token em log de erro (M3) | log só `operacao/tipo/codigo/status/conta_id`, nunca objeto de erro HTTP | `cmv-client`, worker |
-| Resposta ao motorista errado (M5) | `contatoRef` do evento conferido contra a conversa | `hub_chat_evento_registrar` |
-| Forja de resposta com segredo vazado (M6) | **decisão 7 do PLANO / FR-050**: HMAC+timestamp (janela 5 min) se o CMV oferecer; senão segredo ≥ 32 bytes, rotação com segredo atual + anterior (FR-041), HTTPS, e o risco residual aceito por escrito no corpo do PR | adaptador do webhook |
+| Resposta ao motorista errado (M5) | conversa resolvida pelo `chamadoId`; `contato.externalId` (quando o CMV enviar — contrato §3) conferido contra `conta-motorista-<id>` da conversa | `hub_chat_evento_registrar` |
+| Forja de resposta com chave vazada (M6) | **decisão 7 do PLANO / FR-050**, ramo HMAC (a doc oferece): HMAC-SHA256 do corpo, chave atual + anterior (FR-041), HTTPS; sem carimbo de tempo na doc → replay neutralizado pela idempotência, declarado no PR; a chave é o Token da Empresa até o CMV entregar o segredo dedicado (contrato §3) | porta (`autenticarWebhook`) |
+| Token da Conexão no corpo do webhook | o corpo nunca é logado nem guardado inteiro; o normalizador copia só os campos do DTO | rota + porta |
 | Pico de memória com uploads simultâneos (M7) | teto de 5 envios com imagem em voo por processo (excedente → 503 `CMV_INDISPONIVEL`, "tente de novo"); multer limita cada requisição a 5 MB | rota de envio |
 | Lista de habilitados indisponível (L1) | falha ao ler `ChatSetorApp` = nenhum setor habilitado (fail-closed), nunca "todos" | `cmv-setores` |
 | XSS por texto da equipe (L2) | texto e `autorNome` renderizados como texto puro (sem `dangerouslySetInnerHTML`, sem autolink em HTML) | telas do app |
@@ -242,9 +246,9 @@ segurança, escalabilidade, performance) e são executadas em `tasks.md`:
 | T1 | perf CHK014 — setor desligado vale em todas as instâncias? | `hub_chat_envio_iniciar` confere `ChatSetorApp.habilitado` **no banco** a cada envio (mesma ida ao banco que já existia — substitui `hub_chat_conversa_preparar`); o cache de 60 s só decide existência no CMV e o que a lista mostra | S, P |
 | T2 | perf CHK004 — SC-005 vs lote | coluna `prioridade` em `ContaMotoristaCmv` (gatilho = 1, carga inicial = 0); a reivindicação ordena por `prioridade DESC, proxima_tentativa_em`; o ciclo encadeia lotes enquanto houver pendente (sem esperar 30 s). SC-005 reescrito: contas novas ≤ 5 min mesmo durante a carga; lote > 300 contas segue 1 conta/s | E |
 | T3 | perf CHK005 — latência do primeiro envio sem canal | orçamento total de 25 s por envio (`garantirCanal` ≤ 5 s de espera + chamadas de 10 s); estourado antes de enviar → 503 `CMV_INDISPONIVEL` sem nada enviado; app com timeout de 30 s e estado "Enviando…" | P |
-| T4 | API CHK008 — reenvio por timeout duplica no CMV | chave de idempotência por rascunho (`chave` uuid) + tabela `ChatEnvio` (`enviando`/`confirmado`/`incerto`); chave confirmada devolve a mensagem gravada sem chamar o CMV; `enviando` < 30 s → 409 `ENVIO_EM_ANDAMENTO`; `incerto` (timeout) permite reenvio passando `chaveIdempotencia` à porta (deduplicação no CMV **[a confirmar]**; sem ela, entrega pelo menos uma vez — risco declarado no PR) | S, D |
+| T4 | API CHK008 — reenvio por timeout duplica no CMV | chave de idempotência por rascunho (`chave` uuid) + tabela `ChatEnvio` (`enviando`/`confirmado`/`incerto`); chave confirmada devolve a mensagem gravada sem chamar o CMV; `enviando` < 30 s → 409 `ENVIO_EM_ANDAMENTO`; `incerto` (timeout) permite reenvio passando `chaveIdempotencia` ao CMV (contrato §1, 24 h — aguarda entrega do CMV; até lá só o simulador deduplica) | S, D |
 | T5 | API CHK007 — CMV confirmou e a gravação falhou | 2 novas tentativas (250 ms, 1 s); persistindo, 503 `GRAVACAO_PENDENTE` e a confirmação fica num mapa em memória (≤ 1.000 chaves, 10 min) para o reenvio na mesma instância gravar sem chamar o CMV. `ponytail:` teto — reenvio em outra instância volta a chamar o CMV | S |
-| T6 | perf CHK018 — tempo do webhook com mídia | `baixarMidia` inline com tempo limite próprio de 4 s (`CMV_WEBHOOK_MIDIA_TIMEOUT_MS`); falha → 503 sem gravar (o CMV reenvia; idempotente). Se a doc do CMV disser que a reentrega espera menos de 5 s, o adaptador reduz esse tempo (tarefa 10.1) | P |
+| T6 | perf CHK018 — tempo do webhook com mídia | `baixarMidia` inline com tempo limite próprio de 4 s (`CMV_WEBHOOK_MIDIA_TIMEOUT_MS`); falha → 503 sem gravar; o aviso é recuperado pela listagem de entregas (FR-052, tarefa 10.4) e a gravação é idempotente. A doc não informa política de reentrega automática | P |
 | T7 | sec CHK021 — limite em `GET /midia/:id` | limitador próprio de 240/min por CNPJ (uma conversa com várias fotos carrega em rajada) | S |
 | T8 | sec CHK006 — conta desativada | `hub_chat_evento_registrar` grava a mensagem, mas só chama `hub_notificacao_enfileirar` se `"ContaMotorista".ativo` (FR-049) | S |
 | T9 | reuso CHK012 — dono do mapa código→texto | `frontend_motorista/lib/chat-api.ts` exporta `mensagemErroChat(erro)` — único dono, padrão `lib/erros-adiantamento.ts`; as telas não escrevem texto de erro | D |
@@ -295,9 +299,11 @@ e `ChatMidiaUso` e colunas `ContaMotoristaCmv.prioridade`, `ChatMensagem.midia_b
 
 ## Paradas do operador (rito de produção — fora da execução autônoma)
 
-1. Fornecer a **documentação oficial da API do CMV** (canal API/WebChat) — destrava o adaptador real.
-2. Criar a conexão do app e o webhook no CMV; definir `CMV_CHAT_BASE_URL`, `CMV_CHAT_TOKEN`,
-   `CMV_WEBHOOK_SEGREDO`, `CMV_ALERTA_EMAIL` e (opcional) `CMV_CHAT_MIDIA_TETO_BYTES` na configuração do serviço.
+1. Obter do CMV a entrega da API do lado do cliente (`CONTRATO-API-CMV-CLIENTE.md`) — destrava a FASE 10.
+2. Criar a conexão de Chat Externo "App Motorista" e o Webhook da Conexão (aba Integrações); gerar o
+   Token da Empresa (chave do HMAC) ou o segredo dedicado quando o CMV entregar; definir
+   `CMV_CHAT_BASE_URL`, `CMV_CHAT_TOKEN`, `CMV_WEBHOOK_CHAVE_HMAC`, `CMV_ALERTA_EMAIL` e (opcional)
+   `CMV_CHAT_MIDIA_TETO_BYTES`/`CMV_CHAT_MIDIA_HOSTS` na configuração do serviço.
 3. Confirmar o ponto de montagem do volume `envio_massa_hub_uploads` no serviço de produção
    (o chat grava em `<uploads>/chat/`).
 4. Aplicar a 0136 no banco do hub de produção e habilitar o módulo `chat_app` em `ModuloEntidade`
@@ -309,7 +315,7 @@ e `ChatMidiaUso` e colunas `ContaMotoristaCmv.prioridade`, `ChatMensagem.midia_b
 
 | Violação | Por Que Necessário | Alternativa Simples Rejeitada Porque |
 |----------|-------------------|--------------------------------------|
-| Princípio II — rota pública além de login/register/refresh (`POST /integracoes/cmv/webhook`) | FR-018 (aprovado pelo operador): o CMV só avisa respostas por webhook e não tem como apresentar JWT de usuário do hub. A rota é autenticada por segredo compartilhado, com rotação e comparação em tempo constante; não lê nem devolve dado de negócio, só grava eventos idempotentes. Exceção registrada no PR (Governance), **revisão** quando a doc do CMV disser se há assinatura HMAC do corpo. | Polling do backend no CMV: dobraria a latência (SC-002) e a carga no CMV, e ainda dependeria de contrato a confirmar. |
+| Princípio II — rota pública além de login/register/refresh (`POST /integracoes/cmv/webhook`) | FR-018 (aprovado pelo operador): o CMV só avisa respostas por webhook e não tem como apresentar JWT de usuário do hub. A rota é autenticada pela assinatura HMAC documentada do Webhook da Conexão, com chave anterior aceita e comparação em tempo constante; não devolve dado de negócio, só grava eventos idempotentes. Exceção registrada no PR (Governance). | Polling do backend no CMV (listagem de entregas como único canal): dobraria a latência (SC-002) e a carga no CMV; a listagem fica só para recuperar avisos perdidos (FR-052). |
 
 ## Re-check da constitution após o design
 

@@ -14,7 +14,10 @@ manter a tela própria aprovada.
 | No Chat Externo, o telefone digitado não é verificado. | Chat Externo, "Como a conversa chega à equipe" |
 | Contatos já aceitam `name`, `number` e `cpfcnpj` por `POST /api/contacts`. | API Criar Contato |
 | Os setores saem de `GET /api/company/queues`; o formato da resposta não está documentado. | API Listar Setores da Empresa |
-| O Webhook da Conexão traz `acao`, `chamadoId`, `fromMe`, `eventoId` (dedupe), `origemDoEvento`, `ticketData` e `open`/`closed`, mas **não traz assinatura**. O Webhook do MCP já assina com `X-Assinatura-Mcp: sha256=<HMAC-SHA256 do corpo>`. | Webhooks da Conexão; Webhook do MCP |
+| O Webhook da Conexão traz `acao`, `chamadoId`, `fromMe`, `eventoId` (dedupe), `sequencia`, `origemDoEvento`, `ticketData` e `open`/`closed`, e o corpo carrega o Token da Conexão. | Webhooks da Conexão |
+| O aviso **é assinado** quando há Token da Empresa: `X-Assinatura-Conexao: sha256=<HMAC-SHA256 do corpo>`, com o **Token da Empresa** como chave; aviso perdido é rebuscado por 7 dias em `GET /api/webhook-da-conexao/entregas`. (Correção de 2026-12-07: a primeira versão desta proposta dizia que não havia assinatura.) | API Listar Entregas do Webhook da Conexão |
+| O Token da Empresa vale pela empresa inteira e gerar outro derruba o anterior na hora. | Token da Empresa em Configurações |
+| A resposta de `POST /api/contacts` não está documentada, e contato só é buscado por telefone (`GET /api/contacts/single`). | API Criar Contato; API Obter um Contato |
 
 Conclusão: hoje não existe chamada para um sistema próprio entregar a mensagem do cliente, nem
 abrir o atendimento dele. Sem isso a tela aprovada não funciona.
@@ -67,11 +70,13 @@ já autenticou o motorista.
 com os mesmos campos `contato[externalId]`, `queueId`, `chaveIdempotencia` e `body` opcional como
 legenda. Aceita JPEG, PNG e WebP de até 5 MB.
 
-### 3. Assinar o Webhook da Conexão
+### 3. Segredo dedicado para a assinatura do Webhook da Conexão
 
-Mesmo padrão do Webhook do MCP: o cabeçalho `X-Assinatura: sha256=<HMAC-SHA256 do corpo>`, calculado
-com um **segredo de webhook da conexão**. O segredo é gerado na aba **Integrações** e pode ser
-trocado sem derrubar o que está no ar: aceitar o segredo anterior por um período.
+A assinatura já existe (`X-Assinatura-Conexao`, chave = Token da Empresa). Pede-se só trocar a
+**chave**: um **segredo de webhook da conexão**, gerado na aba **Integrações**, no **mesmo cabeçalho e
+algoritmo** — assim o backend da Movee não precisa guardar o Token da Empresa, que fala pela empresa
+inteira. Na troca, assinar por um período com o segredo novo e aceitar que o integrador ainda confira
+pelo anterior (ou documentar que a troca é imediata, como a do Token da Empresa).
 
 O aviso também passa a trazer `contato.externalId`, para a resposta da equipe ser roteada ao
 motorista certo sem consultar telefone.
@@ -81,13 +86,22 @@ motorista certo sem consultar telefone.
 Para `GET /api/company/queues`, documentar os campos `id`, `name`, `color` e o horário por dia.
 O hub mostra esses dados e o app calcula "Atende agora" e "Abre seg., 8h" a partir deles.
 
+### 5. Contato por `externalId` em `POST /api/contacts`
+
+Aceitar `externalId` (campo próprio, ou casar pelo `extraInfo` de nome `externalId`) e **documentar a
+resposta** com o `id` do contato. Com o mesmo `externalId`, a chamada atualiza em vez de criar (upsert).
+Assim o contato criado no cadastro do motorista é o mesmo que a entrega de mensagem (§1) encontra, e
+uma nova tentativa depois de queda de rede não duplica o contato.
+
 ## O que NÃO se pede (já existe e será usado)
 
 - `POST /api/contacts`, para criar o contato no cadastro do motorista, com `name` e `cpfcnpj`.
 - `POST /api/chat-externo/mensagem` e `POST /api/chat-externo/midia`: não são usados pelo app,
   porque quem responde é a equipe, pela tela.
 - `open` e `closed` no Webhook da Conexão, para o app mostrar "Atendimento encerrado".
-- `eventoId`, para descartar aviso repetido.
+- `eventoId` e `sequencia`, para descartar aviso repetido e perceber aviso perdido.
+- `GET /api/webhook-da-conexao/entregas`, para rebuscar aviso perdido.
+- `X-Assinatura-Conexao`, para autenticar o aviso (com o Token da Empresa até o §3 existir).
 
 ## Do lado da Movee (já planejado na pipeline `chat-motorista`)
 

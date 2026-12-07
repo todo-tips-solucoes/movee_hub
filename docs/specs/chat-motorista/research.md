@@ -3,9 +3,10 @@
 Phase 0 do `/plan`. Cada decisão foi tomada **depois de ler o código existente** (caminhos e linhas
 citados) e é julgada pelos quatro pilares pétreos do operador: **deduplicação (D), segurança (S),
 escalabilidade (E) e performance (P)**. Decisões de produto do
-[`PLANO.md`](../../plans/chat-motorista/PLANO.md) não são reabertas aqui. Nenhum endpoint, campo ou
-evento do CMV é afirmado: o que depende da API real está marcado **[a confirmar — doc oficial do CMV]**
-(FR-036, dec-011).
+[`PLANO.md`](../../plans/chat-motorista/PLANO.md) não são reabertas aqui. Todo fato do CMV cita o
+artigo da documentação oficial (skill `cmv-api`, caminho relativo a `references/docs/`) ou, quando
+depende da API nova, o `CONTRATO-API-CMV-CLIENTE.md` ("contrato §N", **aguarda entrega do CMV**)
+(FR-036). Realinhamento de 2026-12-07: Decision 16.
 
 Technical Context sem `NEEDS CLARIFICATION`: toda a stack é a já em produção (Node 20 + Express 4,
 PostgREST sobre o banco do hub, Next.js nos dois frontends). Nenhum eixo estrutural é decidido aqui —
@@ -25,14 +26,15 @@ padrão de CPF antes de propagar ou logar). O transporte é escolhido **uma vez,
   `CMV_SIMULADOR_EVIDENCIA` aponta um arquivo — mesmo padrão dos mocks de `infra/hub/mocks/*`, que
   gravam em `/data/*.jsonl`). Usado pelos testes unitários (injeção por `deps`, padrão
   `DEFAULT_DEPS` de `lib/hub-push-worker.js:79-86`) e pelos ambientes `hub-test-*`/`hub-dev`.
-- qualquer outro valor → transporte real, cujo mapeamento operação→HTTP é **[a confirmar]**. Até a doc
-  oficial chegar, cada operação real lança `CmvErro{tipo:'indisponivel', codigo:'CONTRATO_A_CONFIRMAR'}`
+- qualquer outro valor → transporte real (`lib/cmv-transporte-real.js`, FASE 10), mapeado em
+  [contracts/cmv-porta.md](contracts/cmv-porta.md). Até a API do contrato ser entregue, cada operação
+  real lança `CmvErro{tipo:'indisponivel', codigo:'CONTRATO_A_CONFIRMAR'}`
   — o sistema degrada como "CMV indisponível" (caminho já exigido pelos edge cases), nunca inventa rota.
 - Guarda de boot: modo simulador com `NODE_ENV=production` **recusa subir** a integração (loga e deixa
   o chat indisponível) — o simulador nunca atende motorista real.
 
 **Rationale**: D — as chamadas de setores, contatos, atendimentos e mensagens convergem num ponto
-(FR-035); trocar o "a confirmar" pelo contrato real mexe num arquivo só. S — token e URL só no
+(FR-035); ligar o transporte real mexe num arquivo só. S — token e URL só no
 servidor; mensagem de erro do CMV saneada antes de sair. E/P — timeout curto (padrão 10 s) evita
 segurar conexões do Express em CMV lento.
 **Alternatives considered**: (a) mock HTTP em `infra/hub/mocks/cmv-mock` — rejeitado *agora* porque
@@ -49,8 +51,9 @@ como estão) e são de outro canal (envio em massa).
 configuração `ChatSetorApp` entra no **mesmo snapshot** (lida junto, também 60 s), e a instância que
 salva a configuração invalida o seu snapshot na hora. `setoresHabilitados()` = interseção CMV ∩
 habilitados; `situacaoHorario(horario, agora)` é função pura (fuso `America/Sao_Paulo` via
-`Intl.DateTimeFormat`, sem dependência nova). Evento "setor alterado" do CMV, se existir, invalida o
-cache **[a confirmar]**.
+`Intl.DateTimeFormat`, sem dependência nova). Não existe aviso de alteração de cadastro de Setor
+(`api/webhooks-da-conexao.md`, `api/webhook-de-setor.md` — ausência): a renovação é só pelo TTL e pelo
+salvar da tela do hub.
 
 **Rationale**: P/E — SC-007 (mil motoristas no mesmo minuto ⇒ ≤ 1 consulta ao CMV por instância) e
 FR-008; a leitura da configuração também deixa de custar uma ida ao PostgREST por motorista. S — o
@@ -61,7 +64,8 @@ por instância); TTL menor — mais chamadas ao CMV sem ganho de requisito.
 
 ## Decision 3: Regra de situação de horário (FR-007)
 
-**Decision**: o horário do setor chega do CMV como faixas por dia da semana **[formato a confirmar]**;
+**Decision**: o horário do setor chega do CMV por dia (medido no MCP em 2026-12-07; o formato da
+resposta de `GET /api/company/queues` aguarda entrega do CMV — contrato §4);
 o adaptador o normaliza para `{ dia: 0..6, inicio: 'HH:MM', fim: 'HH:MM' }[]` (vazio = fechado no
 dia; `00:00–24:00` todos os dias = 24h). Rótulos, calculados em São Paulo: aberto 24h nos 7 dias →
 "Atende 24h"; aberto agora → "Atende até <fim>" (ex.: "Atende até 18h"); fechado → próxima abertura:
@@ -122,8 +126,9 @@ não cobre o processamento HTTP que vem depois.
 **Decision**: `setInterval` de 30 s iniciado no boot do `server.js` (mesmo ponto de
 `adiantamentoWorker.iniciarTick()`, `server.js:2918`), lote ≤ 50, **sequencial a 1 conta/s** sempre
 (o volume normal é baixo; a carga inicial herda o mesmo ritmo sem modo especial). Para cada conta:
-`localizarContato(chaveExterna)` → reutiliza; senão `criarContato`; se já tem `contato_ref`,
-`atualizarContato`. Nome por função pura `montarNomeContato(nome, cpf)` (FR-028). Falha → backoff
+uma única operação `salvarContato({chaveExterna, contatoRef, nome, cpf})` — sem `contato_ref`,
+`POST /api/contacts` com `name`, `cpfcnpj` e `extraInfo` `externalId`; com ele, `POST /api/contact/update`
+(Decision 16). Nome por função pura `montarNomeContato(nome, cpf)` (FR-028). Falha → backoff
 `min(30 s · 2^(n-1), 1 h)`; na 8ª falha, situação `erro` (FR-031), com `erro_codigo` de um enum fixo
 (nunca texto do CMV, que poderia ecoar o nome com CPF). Claim nova `hub_cmv_sync_worker` emitida
 **só** por este módulo (padrão `hubPushWorker`/`adiantamentoWorker`, `lib/hub-postgrest-jwt.js:60-79`).
@@ -180,20 +185,22 @@ resposta vazia barata.
 
 ## Decision 10: Webhook do CMV (`POST /integracoes/cmv/webhook`)
 
-**Decision**: rota pública com autenticação por segredo compartilhado, comparação em tempo constante
-(`crypto.timingSafeEqual`) contra `CMV_WEBHOOK_SEGREDO` e `CMV_WEBHOOK_SEGREDO_ANTERIOR` (FR-041-INFRA-KEY);
-onde o segredo viaja (cabeçalho, assinatura HMAC do corpo, query) é **[a confirmar]** e fica dentro do
-adaptador (`cmv.autenticarWebhook(req)`). Corpo lido com `express.raw` na rota, limite 256 KB (para
+**Decision**: rota pública autenticada pela assinatura documentada do Webhook da Conexão:
+`X-Assinatura-Conexao: sha256=<HMAC-SHA256 do corpo bruto>` com o Token da Empresa como chave
+(`api/api-listar-entregas-do-webhook-da-conexao.md`), comparada em tempo constante
+(`crypto.timingSafeEqual`) contra `CMV_WEBHOOK_CHAVE_HMAC` e `CMV_WEBHOOK_CHAVE_HMAC_ANTERIOR`
+(FR-041-INFRA-KEY). A verificação é função pura da porta, a mesma no simulador e no real. Corpo lido com `express.raw` na rota, limite 256 KB (para
 permitir HMAC do corpo bruto). `cmv.normalizarEvento()` devolve o DTO interno; a gravação é uma RPC
 (`hub_chat_evento_registrar`, claim nova `hub_cmv_webhook`, emitida só pela rota após o segredo
-conferir) que insere com `ON CONFLICT (cmv_mensagem_id) DO NOTHING` e, **só se inseriu**, enfileira a
+conferir) que insere com `ON CONFLICT (cmv_mensagem_id) DO NOTHING` (`mensagem.id`) e, **só se inseriu**, enfileira a
 notificação na mesma transação — SC-009 (uma mensagem ↔ uma notificação) garantido pelo banco.
 Respostas: segredo inválido → 401 sem corpo explicativo; malformado → 400 genérico; atendimento
 desconhecido → 200 + log sem PII (evita reenvio infinito).
 **Rationale**: S — FR-018/019/041, sem oráculo de erro. D — a notificação reusa
 `hub_notificacao_enfileirar` (Decision 11). E — idempotência no banco, sem cache de chaves.
-**Alternatives considered**: segredo em `Authorization: Bearer` fixo — pode ser o caso, mas só a doc
-dirá; deixar no adaptador evita reescrever a rota.
+**Alternatives considered**: segredo estático na URL (ramo "senão" da decisão 7) — descartado, a
+doc oferece HMAC; conferir o `token_origin` do corpo contra o Token da Conexão — descartado como
+autenticação (o token viaja no corpo de todo aviso; HMAC prova o corpo inteiro).
 
 ## Decision 11: Notificação push reaproveitando a infra de avisos
 
@@ -238,9 +245,8 @@ de montagem confirmado pelo operador antes do deploy — compose de produção n
 `caminhoArmazenamento`, `lib/hub-import-storage.js:42-44`). Leitura por
 `GET …/midia/:mensagemId` sem extensão na URL (o service worker do app cacheia por extensão de
 imagem, `app/sw.ts:63-66`), com `Cache-Control: private` e `X-Content-Type-Options: nosniff`, após a
-RPC conferir que a mensagem é da conta da sessão. Envio ao CMV: `cmv.enviarImagem({buffer, mime})`
-— se a API real só aceitar URL pública, o adaptador usará URL assinada de curta duração
-**[a confirmar]**.
+RPC conferir que a mensagem é da conta da sessão. Envio ao CMV: `cmv.entregarImagem({buffer, mime, …})`
+→ multipart, campo `medias` (contrato §2, no molde de `api/api-chat-externo-enviar-arquivo.md`).
 **Rationale**: D — um detector de imagem no repo, não dois. S — magic bytes, teto de bytes antes do
 parse, nome gerado no servidor, sem path traversal. P/E — 5 MB em base64 pelo PostgREST (como as
 fotos de prêmio, ≤ 500 KB) incharia o banco e o tráfego; arquivo no volume não.
@@ -277,9 +283,58 @@ campanhas). Texto 1–2.000 caracteres após `trim` (FR-012); `CHECK` no banco t
 que rotas públicas se limitam a login/register/refresh. A rota é autenticada (segredo compartilhado,
 tempo constante, rotação) mas não por `authenticateToken`, porque o chamador é o CMV, não um usuário.
 Registrada como exceção (Governance: "Exceções registradas no PR que as introduz, com rationale e
-prazo de revisão") em Complexity Tracking do plan; revisão quando a doc do CMV disser se há
-assinatura HMAC (mais forte que segredo estático).
+prazo de revisão") em Complexity Tracking do plan. Autenticação: HMAC do corpo (Decision 10).
 **Rationale**: o requisito FR-018 foi aprovado pelo operador; não existe forma de o CMV apresentar um
 JWT de usuário do hub.
 **Alternatives considered**: polling do backend no CMV em vez de webhook — dobraria a latência
 (SC-002: 15 s) e a carga no CMV.
+
+## Decision 16: Realinhamento à documentação oficial do CMV (2026-12-07)
+
+**Contexto**: PLANO.md decisões 11–12; fatos e fontes na tabela de Clarifications/Realinhamento de
+spec.md. Canal: Chat Externo, conexão "App Motorista"; a conversa entra pela API do lado do cliente
+proposta em `CONTRATO-API-CMV-CLIENTE.md`.
+
+**Decision** (técnica, fechada):
+
+1. **Porta menor** (D): `abrirAtendimento` + `enviarTexto`/`enviarImagem` viram
+   `entregarMensagem`/`entregarImagem` (contrato §1/§2): o CMV escolhe ou abre o ticket e devolve
+   `ticketId`/`ticketCriado`. `localizarContato` + `criarContato` + `atualizarContato` viram
+   `salvarContato`. A RPC `hub_chat_atendimento_definir` some: o ticket chega junto da confirmação e é
+   gravado por `hub_chat_mensagem_registrar_envio` (uma ida ao banco a menos por envio — P).
+2. **Identidade por chave externa** (S, FR-051): `conta-motorista-<id>`, em `extraInfo` no
+   `POST /api/contacts` documentado e em `contato.externalId` na entrega. O telefone não é verificado
+   no Chat Externo (contrato, "Por que é preciso") e sai do caminho.
+3. **Contato no cadastro** pelo `POST /api/contacts` documentado (`api/api-criar-contato.md`):
+   `name` = `montarNomeContato` ("Nome Completo — CPF 123.456.789-00", formato aprovado pelo
+   operador), `cpfcnpj` = 11 dígitos em campo próprio (omitido sem CPF). Atualização por
+   `POST /api/contact/update` só com `name`/`cpfcnpj` (sem `extraInfo`, que a doc diz substituir o
+   conjunto). Lacunas declaradas: a resposta de criar não é documentada (o `id` fica NULL e a
+   atualização espera o contrato §5) e não há busca por chave externa — reenvio depois de timeout
+   ambíguo pode criar contato duplicado até o CMV entregar o upsert por `externalId` (contrato §5).
+4. **Idempotência do envio**: `chaveIdempotencia` do contrato §1 (24 h). O risco T4 (duplicata no CMV
+   em reenvio por timeout) some quando o CMV entregar; até lá vale o simulador.
+5. **Webhook**: HMAC documentado (Decision 10). O Token da Empresa "vale por toda a empresa" e é
+   trocado na hora (`recursos/token-da-empresa-em-configuracoes.md`): guardá-lo só como chave de HMAC
+   aumenta o que um vazamento do backend entrega, por isso o contrato §3 passa a pedir um segredo
+   dedicado **no mesmo cabeçalho e algoritmo** (troca só de configuração). Avisos recusados no
+   intervalo de troca são recuperados pela listagem de entregas (FR-052).
+6. **Normalizador único** (D): `normalizarEvento` lê o formato documentado (`acao`, `fromMe`,
+   `chamadoId`, `queueId`, `mensagem.id/body/mediaType/mediaUrl`, `enviadoEm`); o simulador emite esse
+   mesmo formato. Só `fromMe: true` em `from_internal`/`fila-data` é resposta da equipe; `closed` é
+   encerramento; o resto é `ignorado`. O nome do atendente não vem no aviso (`autorNome` = null; a UI
+   usa o nome do setor). `setor_alterado` some.
+7. **Ticket transferido de Setor**: a equipe pode mover o ticket (`action_from_user`); se o CMV o
+   reaproveitar na entrega de outro Setor, `hub_chat_mensagem_registrar_envio` solta o mesmo
+   `atendimento_ref` da conversa antiga da mesma conta (o `UNIQUE` não quebra). Respostas da equipe
+   seguem pelo `chamadoId`.
+8. **Resolução de aviso sem ticket conhecido**: por `chamadoId`; se não achar e o aviso trouxer
+   `contato.externalId` (contrato §3) + `queueId`, pela conversa `(conta, setor)` — fecha a janela em
+   que a resposta chega antes de o ticket ser gravado.
+
+**Rationale**: os quatro pilares — menos operações e uma RPC a menos (D/P), identidade e
+autenticação com fonte (S), recuperação de avisos sem fila nova (E).
+**Alternatives considered**: (a) WebChat/Chat Externo pela página da plataforma — rompe a tela
+aprovada (decisão 11); (b) `POST /api/tickets/createTicketAPI` + envio por `ticketId` — recusado na
+conexão de Chat Externo (`api/api-criar-ticket.md`); (c) conexão de API comum por telefone — o
+telefone não é a identidade do motorista e não é verificado.

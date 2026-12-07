@@ -93,9 +93,11 @@ Body JSON `{ ate: number }` → 204. Marca como lidas as mensagens da equipe/sis
 Ordem: rate limit → multer → validação (`setorId`, `chave`, texto/imagem) → confirmação pendente em
 memória para a `chave`? (sim → pula para registrar — FR-044) → setor ∈ habilitados (cache) →
 `hub_chat_envio_iniciar` (confere `habilitado` no banco; `ja_enviada` → 201 com a mensagem gravada;
-`em_andamento` → 409) → se imagem: teto de armazenamento e gravação do arquivo → `garantirCanal` →
-abrir atendimento se preciso → `enviarTexto`/`enviarImagem` (com `chaveIdempotencia`) → registrar
-mensagem (+2 tentativas). Orçamento total de 25 s. Falha do CMV: `negocio` ou indisponível sem
+`em_andamento` → 409) → se imagem: teto de armazenamento e gravação do arquivo → `garantirCanal`
+(contato criado com nome e CPF antes da primeira entrega) → `entregarMensagem`/`entregarImagem` com
+`chaveExterna`, `setorId` e `chaveIdempotencia` (o CMV escolhe ou abre o ticket — contrato §1) →
+`hub_chat_mensagem_registrar_envio` com `atendimentoRef`/`ticketCriado` devolvidos (+2 tentativas);
+`novoAtendimento` da resposta vem da RPC. Orçamento total de 25 s. Falha do CMV: `negocio` ou indisponível sem
 timeout → `hub_chat_envio_encerrar(descartar)`; timeout → `incerto`; arquivo apagado nos dois casos.
 Nada é gravado como enviado antes da confirmação do CMV (FR-024).
 
@@ -116,7 +118,7 @@ correspondente já está gravada e vem no próximo `?desde`.
 | 422 | IMAGEM_INVALIDA | tipo não permitido / disfarçado |
 | 429 | LIMITE_MENSAGENS | acima de 20/min |
 | 422 | CMV_RECUSOU | regra de negócio do CMV (`mensagem` saneada vai em `motivo`) |
-| 503 | CMV_INDISPONIVEL | timeout/5xx/credencial/contrato a confirmar/orçamento de 25 s estourado |
+| 503 | CMV_INDISPONIVEL | timeout/5xx/429/credencial/API do contrato ainda não entregue/orçamento de 25 s estourado |
 | 503 | GRAVACAO_PENDENTE | CMV confirmou, gravação local falhou 3× (FR-044) |
 | 503 | ARMAZENAMENTO_CHEIO | teto de fotos do chat atingido (FR-048) |
 

@@ -14,7 +14,7 @@ Colunas em `snake_case` (convenção do banco); DTOs da API em `camelCase` (ver 
 
 | Field | Type | Constraints | Notes |
 |-------|------|-------------|-------|
-| setor_id | text | PK, CHECK `setor_id ~ '^[A-Za-z0-9_-]{1,64}$'` | identificador do setor no CMV (opaco; formato real a confirmar) |
+| setor_id | text | PK, CHECK `setor_id ~ '^[A-Za-z0-9_-]{1,64}$'` | id do Setor no CMV (`queueId` numérico no Webhook da Conexão — `api/webhooks-da-conexao.md`; guardado como texto opaco para o simulador usar `sim-*`) |
 | habilitado | boolean | NOT NULL | chave "aparece no app" |
 | atualizado_por | int | NOT NULL, FK `"Usuario"(id)` | quem salvou |
 | atualizado_em | timestamptz | NOT NULL DEFAULT now() | |
@@ -49,7 +49,7 @@ consolidado (FR-027). Ver research.md Decision 4.
 | Field | Type | Constraints | Notes |
 |-------|------|-------------|-------|
 | conta_motorista_id | int | PK, FK `"ContaMotorista"(id)` ON DELETE CASCADE | |
-| contato_ref | text | NULL, CHECK length ≤ 128 | id do contato no CMV; nunca exposto ao app |
+| contato_ref | text | NULL, CHECK length ≤ 128 | `id` do contato no CMV, usado só por `POST /api/contact/update` (`api/api-atualizar-contato.md`). A resposta de `POST /api/contacts` não está documentada: fica NULL até o CMV documentá-la (contrato §5). Nunca exposto ao app. A **chave externa** `conta-motorista-<conta_motorista_id>` é derivada, não é coluna (FR-051) |
 | situacao | text | NOT NULL DEFAULT 'pendente', CHECK IN ('pendente','processando','sincronizado','erro','inelegivel') | |
 | reprocessar | boolean | NOT NULL DEFAULT false | evento chegou com a linha `processando` |
 | tentativas | smallint | NOT NULL DEFAULT 0 | zera a cada sucesso ou novo evento |
@@ -86,7 +86,7 @@ sincronizado | erro | inelegivel → pendente   (novo evento; zera tentativas)
 | gatilhos (research Decision 4) | — | chamam a função acima |
 | `hub_cmv_contato_reivindicar(p_lease_token uuid, p_limite int)` | worker, `hub_jwt_cmv_sync_worker()` | lease de ciclo; elegibilidade; devolve `conta_motorista_id, nome, cpf, contato_ref, tentativas` — **única função que devolve CPF** |
 | `hub_cmv_contato_reivindicar_conta(p_conta_id int, p_lease_token uuid)` | worker (`garantirCanal`) | mesma saída, só a conta pedida; se já `sincronizado` devolve `contato_ref` sem CPF |
-| `hub_cmv_contato_registrar(p_conta_id, p_lease_token, p_situacao, p_contato_ref, p_cpf_pendente, p_erro_codigo)` | worker | grava só se o lease bate; aplica backoff/limite de 8 |
+| `hub_cmv_contato_registrar(p_conta_id, p_lease_token, p_situacao, p_contato_ref, p_cpf_pendente, p_erro_codigo)` | worker | grava só se o lease bate; aplica backoff/limite de 8; `p_contato_ref` NULL preserva o valor gravado (`COALESCE`) |
 | `hub_cmv_contato_resumo()` | hub; RPC confere `hub_adiantamento_tem_permissao('chat_app.configurar')` (0067 — apesar do nome, é a checagem genérica permissão×entidade ativa) | `{com_canal, na_fila, com_erro, cpf_pendente}` — contagens, nunca CPF |
 | `hub_cmv_contato_carga_inicial()` | operador, `psql` como dono (sem GRANT) | `INSERT … (prioridade 0) SELECT id FROM "ContaMotorista" ON CONFLICT DO NOTHING` (FR-032) |
 | `hub_cmv_monitoracao()` | worker (`hub_jwt_cmv_sync_worker()`) e hub (permissão `chat_app.configurar`) | contagens do resumo + `pedido_mais_antigo_em` (min `solicitado_em` de `pendente`), `webhook_ultimo_em`, `ultima_msg_motorista_em`, `midia_uso_bytes` e os carimbos `alerta_*` — nunca CPF |
@@ -102,7 +102,7 @@ sincronizado | erro | inelegivel → pendente   (novo evento; zera tentativas)
 | id | bigserial | PK | |
 | conta_motorista_id | int | NOT NULL, FK `"ContaMotorista"(id)` ON DELETE CASCADE | resolvida da claim `motorista_cnpj` |
 | setor_id | text | NOT NULL, mesmo CHECK de `ChatSetorApp` | id, nunca nome (FR-017) |
-| atendimento_ref | text | NULL, length ≤ 128 | atendimento corrente no CMV |
+| atendimento_ref | text | NULL, length ≤ 128 | `ticketId` devolvido pela entrega (contrato §1) = `chamadoId` do webhook (`api/webhooks-da-conexao.md`) |
 | encerrada_em | timestamptz | NULL | último encerramento informado |
 | ultima_mensagem_id | bigint | NULL | para a prévia da lista |
 | ultima_mensagem_em | timestamptz | NULL | ordenação da lista |
@@ -124,7 +124,7 @@ pelo atendimento).
 | texto | text | NULL, CHECK length ≤ 4000; motorista: 1..2000 | texto exibido de sistema é montado na leitura |
 | midia_chave | text | NULL, CHECK `~ '^[0-9]+/[0-9a-f-]{36}$'` | caminho relativo gerado no servidor |
 | midia_mime | text | NULL, CHECK IN ('image/jpeg','image/png','image/webp') | |
-| cmv_mensagem_id | text | NULL, UNIQUE | idempotência do webhook e do eco (FR-019/FR-040-INFRA-IDEMP) |
+| cmv_mensagem_id | text | NULL, UNIQUE | motorista: `mensagemId` da entrega (contrato §1); equipe: `mensagem.id` do aviso (nunca `mensagem.wid` — a doc diz que ele não serve para descartar repetido). Idempotência do webhook (FR-019/FR-040-INFRA-IDEMP) |
 | lida_em | timestamptz | NULL | leitura pelo motorista (só `equipe`/`sistema`) |
 | criada_em | timestamptz | NOT NULL | horário do CMV quando vier no evento; senão `now()` |
 
@@ -144,13 +144,12 @@ Mensagem do motorista **só é gravada depois** de o CMV confirmar o envio (FR-0
 | `hub_chat_mensagens(p_setor_id, p_desde bigint, p_antes bigint, p_limite int)` | página (≤ 100) por cursor; `p_desde` = mensagens com `id > p_desde` |
 | `hub_chat_marcar_lidas(p_setor_id, p_ate bigint)` | `lida_em = now()` nas mensagens da equipe/sistema `≤ p_ate` |
 | `hub_chat_midia(p_mensagem_id bigint)` | `{midia_chave, midia_mime}` só se a mensagem é de conversa da conta |
-| `hub_chat_envio_iniciar(p_setor_id, p_chave uuid)` | **substitui `hub_chat_conversa_preparar`** (uma ida ao banco): confere `ChatSetorApp.habilitado = true` (senão `SETOR_INDISPONIVEL` — vale na hora em todas as instâncias), cria (upsert) a conversa, reserva a chave em `ChatEnvio` e devolve `{conversa_id, conta_motorista_id, atendimento_ref, encerrada, acao, mensagem_id, midia_uso_bytes}` com `acao` = `enviar`, `ja_enviada` ou `em_andamento` (regras em §ChatEnvio) |
+| `hub_chat_envio_iniciar(p_setor_id, p_chave uuid)` | **substitui `hub_chat_conversa_preparar`** (uma ida ao banco): confere `ChatSetorApp.habilitado = true` (senão `SETOR_INDISPONIVEL` — vale na hora em todas as instâncias), cria (upsert) a conversa, reserva a chave em `ChatEnvio` e devolve `{conversa_id, conta_motorista_id, acao, mensagem_id, midia_uso_bytes}` com `acao` = `enviar`, `ja_enviada` ou `em_andamento` (regras em §ChatEnvio). Não devolve atendimento: quem escolhe/abre o ticket é o CMV na entrega (contrato §1) |
 | `hub_chat_envio_encerrar(p_chave uuid, p_resultado text)` | `descartar` apaga a reserva (falha sem envio); `incerto` marca reenvio permitido (timeout) |
-| `hub_chat_atendimento_definir(p_conversa_id, p_atendimento_ref, p_era_encerrada)` | grava o atendimento só se ainda vazio/encerrado; grava `novo_atendimento` quando `p_era_encerrada`; devolve o `atendimento_ref` vencedor |
-| `hub_chat_mensagem_registrar_envio(p_conversa_id, p_chave, p_texto, p_midia_chave, p_midia_mime, p_midia_bytes, p_cmv_mensagem_id)` | insere a mensagem do motorista, marca `ChatEnvio` `confirmado` com `mensagem_id` e atualiza a conversa — na mesma transação |
+| `hub_chat_mensagem_registrar_envio(p_conversa_id, p_chave, p_atendimento_ref, p_ticket_criado, p_texto, p_midia_chave, p_midia_mime, p_midia_bytes, p_cmv_mensagem_id)` | na mesma transação: se `p_ticket_criado` e a conversa já tinha `atendimento_ref` diferente, insere antes a mensagem `sistema/novo_atendimento`; solta o mesmo `atendimento_ref` de outra conversa **da mesma conta** (a equipe transferiu o ticket de Setor — aviso `action_from_user`, `api/webhooks-da-conexao.md` — e o CMV o reaproveitou no Setor novo; sem isso o `UNIQUE (atendimento_ref)` quebraria); grava `atendimento_ref = p_atendimento_ref` e `encerrada_em = NULL`; insere a mensagem do motorista; marca `ChatEnvio` `confirmado` com `mensagem_id`; atualiza `ultima_mensagem_*`. Devolve `{mensagem_id, novo_atendimento boolean}`. **Substitui `hub_chat_atendimento_definir`** (o ticket só é conhecido depois da entrega — uma RPC a menos por envio) |
 
 **Posse em toda função do app (BOLA — gate owasp M1)**: as funções que recebem `p_conversa_id` ou
-`p_mensagem_id` (`hub_chat_atendimento_definir`, `hub_chat_mensagem_registrar_envio`, `hub_chat_midia`)
+`p_mensagem_id` (`hub_chat_mensagem_registrar_envio`, `hub_chat_midia`)
 conferem, na mesma consulta, que a conversa pertence à conta resolvida da claim `motorista_cnpj`;
 caso contrário levantam `CONVERSA_NAO_ENCONTRADA` (mesma resposta de "não existe" — sem oráculo).
 Claim ausente ou fora de `^[0-9]{14}$` → `PERMISSAO_NEGADA`.
@@ -159,7 +158,7 @@ Claim ausente ou fora de `^[0-9]{14}$` → `PERMISSAO_NEGADA`.
 
 | Função | Faz |
 |---|---|
-| `hub_chat_evento_registrar(p_tipo, p_atendimento_ref, p_contato_ref, p_cmv_mensagem_id, p_autor_nome, p_texto, p_midia_chave, p_midia_mime, p_midia_bytes, p_ocorrido_em)` | Toda chamada atualiza `CmvSyncControle.webhook_ultimo_em` (inclusive `p_tipo='ignorado'`, que só faz isso). `mensagem`: insere `ON CONFLICT (cmv_mensagem_id) DO NOTHING`; **só se inseriu e a conta está `ativo`** (FR-049) chama `hub_notificacao_enfileirar(…, p_canal => 'chat')` e devolve `aviso_id`. `encerramento`: marca `encerrada_em` + mensagem `encerrado`. Atendimento desconhecido → devolve `desconhecido` sem gravar. Se o evento trouxer `p_contato_ref`, ele precisa bater com o `contato_ref` da conta dona da conversa; divergência → `divergente`, nada gravado (gate owasp M5 — resposta da equipe nunca vai ao motorista errado). |
+| `hub_chat_evento_registrar(p_tipo, p_atendimento_ref, p_setor_id, p_chave_externa, p_cmv_mensagem_id, p_autor_nome, p_texto, p_midia_chave, p_midia_mime, p_midia_bytes, p_ocorrido_em)` | Toda chamada atualiza `CmvSyncControle.webhook_ultimo_em` (inclusive `p_tipo='ignorado'`, que só faz isso). **Resolução da conversa**: por `atendimento_ref = p_atendimento_ref` (`chamadoId`); se não achar e vierem `p_chave_externa` (`contato.externalId`, contrato §3 — aguarda entrega do CMV) e `p_setor_id` (`queueId`), pela conversa `(conta da chave, setor)`, gravando nela o `atendimento_ref`; senão → `desconhecido`, nada gravado. Se vier `p_chave_externa`, ela precisa ser `'conta-motorista-'||conta_motorista_id` da conversa resolvida; divergência → `divergente`, nada gravado (gate owasp M5). `mensagem`: insere `ON CONFLICT (cmv_mensagem_id) DO NOTHING`; **só se inseriu e a conta está `ativo`** (FR-049) chama `hub_notificacao_enfileirar(…, p_canal => 'chat')` e devolve `aviso_id`. `encerramento`: marca `encerrada_em` + mensagem `encerrado`. |
 
 ## Entity: ChatEnvio (idempotência do envio do app — FR-043/FR-044)
 

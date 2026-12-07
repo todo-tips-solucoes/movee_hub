@@ -53,6 +53,33 @@ por e-mail (FR-047); WCAG 2.1 AA (FR-046); tipo de conexão do CMV a confirmar c
 técnicas do checklist foram fechadas pelo agente (FR-011, FR-043–FR-045, FR-049, SC-005; detalhe e
 racional em `tasks.md`).
 
+### Realinhamento à documentação oficial do CMV (2026-12-07, PLANO.md decisões 11–12)
+
+A documentação oficial existe (skill `cmv-api`, artigos citados por caminho relativo a
+`references/docs/`) e substitui o "a confirmar" genérico. Fatos com fonte:
+
+| Fato | Fonte |
+|---|---|
+| Chat Externo e WebChat são telas da plataforma; a API do Chat Externo só envia **para** o cliente, por `ticketId` | `api/api-chat-externo-mensagem-de-texto.md`; `references/mapa-da-api.md` linha 94 |
+| Criar ticket por API numa conexão de Chat Externo → `400 ERR_CHAT_EXTERNO_SO_PELA_PAGINA` | `api/api-criar-ticket.md` |
+| Contato: `POST /api/contacts` (`name`, `number`, `cpfcnpj`, `extraInfo[{name,value}]`…) e `POST /api/contact/update` (por `id`; campo não enviado fica como está); a **resposta** de criar não está documentada; busca só por telefone (`GET /api/contacts/single`) | `api/api-criar-contato.md`, `api/api-atualizar-contato.md`, `api/api-obter-um-contato.md` |
+| Setores: `GET /api/company/queues`, sem formato de resposta documentado | `api/api-listar-setores-da-empresa.md` |
+| Webhook da Conexão: `acao`, `chamadoId`, `queueId`, `fromMe` (direção), `eventoId` (descartar repetido), `sequencia` (detectar perda), `enviadoEm`, `origemDoEvento`, `mensagem{id,body,mediaType,mediaUrl,userId}`, `ticketData`; `open`/`closed`; o corpo carrega o **Token da Conexão** (`token_origin`, `connection_token`, `ticketData.whatsapp.token`) | `api/webhooks-da-conexao.md` |
+| **O Webhook da Conexão é assinado**: "Com o Token da Empresa gerado, cada aviso leva o cabeçalho `X-Assinatura-Conexao`: `sha256=` e o HMAC-SHA256 do corpo, com o Token da Empresa como chave" | `api/api-listar-entregas-do-webhook-da-conexao.md` |
+| Aviso perdido é rebuscado por até 7 dias: `GET /api/webhook-da-conexao/entregas?destino=&desde=&limite=` | idem |
+| Gerar ou revogar o Token da Empresa derruba o anterior **na hora**; ele vale pela empresa inteira | `recursos/token-da-empresa-em-configuracoes.md` |
+| Não há aviso de alteração de cadastro de Setor (nome/cor/horário) no Webhook da Conexão nem no do Setor | `api/webhooks-da-conexao.md`, `api/webhook-de-setor.md` (ausência) |
+
+Consequências fechadas (técnicas): (1) a conversa entra pela **API do lado do cliente** proposta em
+`docs/plans/chat-motorista/CONTRATO-API-CMV-CLIENTE.md` — aguarda entrega do CMV, e só o adaptador
+real (FASE 10) depende dela; (2) a identidade do motorista no CMV é a **chave externa**
+`conta-motorista-<id>` (telefone fora do caminho); (3) a idempotência do envio usa a
+`chaveIdempotencia` do contrato; (4) o webhook é autenticado por **HMAC** do corpo
+(`X-Assinatura-Conexao`), com chave atual + anterior (FR-050 deixa de ter o ramo "segredo fixo");
+(5) o contato é criado no cadastro por `POST /api/contacts` documentado, com `name` =
+"Nome Completo — CPF 123.456.789-00" e `cpfcnpj` em campo próprio; (6) o cache de setores se
+renova só pelo TTL de 60 s e pela tela do hub (não existe evento de setor).
+
 ## User Scenarios & Testing
 
 ### User Story 1 - Motorista conversa com um setor pelo app (Priority: P1)
@@ -190,7 +217,7 @@ reflete as contagens.
   garantido antes de abrir o atendimento, sem criar contato duplicado.
 - **Webhook repetido** (mesma resposta entregue duas vezes pelo CMV) → a mensagem aparece uma única vez
   e uma única notificação é enviada.
-- **Webhook sem segredo válido** ou com corpo malformado → recusado, sem gravar nada e sem revelar o
+- **Webhook sem assinatura válida** ou com corpo malformado → recusado, sem gravar nada e sem revelar o
   motivo detalhado ao chamador.
 - **Webhook de atendimento/contato desconhecido** → descartado e registrado (sem dados pessoais), sem
   erro para o CMV que provoque reenvio infinito.
@@ -255,9 +282,12 @@ reflete as contagens.
 - **FR-017**: A conversa MUST guardar o identificador do setor, nunca o nome; o nome exibido MUST vir
   sempre da lista atual de setores.
 - **FR-018**: O sistema MUST receber as respostas da equipe por um canal de notificação do CMV
-  (webhook) autenticado por segredo compartilhado, recusando chamadas sem segredo válido.
-- **FR-019**: O recebimento de respostas MUST ser idempotente pelo identificador da mensagem no CMV: a
-  mesma resposta entregue mais de uma vez MUST gerar uma única mensagem e uma única notificação.
+  (Webhook da Conexão) autenticado pela assinatura HMAC-SHA256 do corpo (`X-Assinatura-Conexao`,
+  fonte em Clarifications/Realinhamento), recusando chamadas sem assinatura válida.
+- **FR-019**: O recebimento de respostas MUST ser idempotente pelo identificador da mensagem no CMV
+  (`mensagem.id` do aviso; nunca `mensagem.wid`, que a doc proíbe para isso): a mesma resposta entregue
+  mais de uma vez MUST gerar uma única mensagem e uma única notificação. Só `fromMe: true` é resposta
+  da equipe; `fromMe: false` é o eco do que o próprio motorista enviou e é descartado.
 - **FR-020**: A cada resposta nova da equipe, o sistema MUST enviar notificação push ao motorista pela
   infraestrutura de avisos já existente.
 - **FR-021**: Com a conversa aberta, o app MUST buscar mensagens novas incrementalmente (somente as
@@ -303,14 +333,19 @@ reflete as contagens.
 - **FR-035**: Toda comunicação com o CMV desta feature (setores, contatos, atendimentos, mensagens) MUST
   passar por um único ponto de integração, com endereço, credencial, tempo limite e tratamento de erro
   definidos em um só lugar; credenciais MUST existir apenas no servidor.
-- **FR-036**: O contrato de cada operação com o CMV (listar setores com horário, localizar/criar/
-  atualizar contato, abrir atendimento num setor pelo canal do app, enviar texto e imagem num
-  atendimento, e os eventos de notificação de resposta, encerramento e — se existir — alteração de
-  setor) MUST ser definido a partir da documentação oficial do CMV.
-  Até a documentação chegar, o contrato real fica **"a confirmar"** atrás da porta interna do FR-035
-  (ver Clarifications 2026-12-07): banco, fila, hub, app, rotas internas e testes com simulação do
-  CMV avançam isolados; a doc oficial (canal API/WebChat) é pré-condição só da tarefa do adaptador
-  real, que MUST NOT inventar endpoints, campos ou eventos.
+- **FR-036**: O contrato de cada operação com o CMV MUST citar a fonte: artigo da documentação
+  oficial (skill `cmv-api`) para o que já existe — listar setores, criar/atualizar contato, formato,
+  assinatura e reentrega do webhook — e `CONTRATO-API-CMV-CLIENTE.md` para o que depende da API nova
+  — entregar mensagem e foto do cliente num setor, contato por chave externa, formato da lista de
+  setores. O que depende do contrato fica marcado **"aguarda entrega do CMV"** dentro do adaptador
+  real; banco, fila, hub, app, rotas internas, o normalizador de eventos e os testes com simulador
+  avançam isolados. O adaptador real MUST NOT inventar endpoints, campos ou eventos.
+- **FR-051**: A identidade do motorista no CMV MUST ser a chave externa estável `conta-motorista-<id>`
+  (id de `ContaMotorista`), enviada no cadastro do contato e em cada entrega de mensagem; o telefone
+  digitado não é verificado no Chat Externo e MUST NOT ser chave de roteamento.
+- **FR-052**: Avisos do webhook perdidos (salto de `sequencia` ou recusa durante troca de chave)
+  MUST ser recuperáveis pela listagem de entregas do CMV (7 dias), passando pelo mesmo caminho
+  idempotente de gravação.
 - **FR-037**: Erros do CMV MUST ser distinguidos entre regra de negócio (mensagem real propagada de
   forma amigável) e indisponibilidade (tempo esgotado, erro do servidor, sem resposta → "indisponível").
 
@@ -322,8 +357,9 @@ reflete as contagens.
   cada ciclo (exclusão mútua no banco); as demais pulam o ciclo.
 - **FR-040-INFRA-IDEMP**: Idempotência MUST valer para (a) o webhook, pela chave identificador da
   mensagem no CMV, sem expiração; (b) a criação de canal, pela chave identificador da conta.
-- **FR-041-INFRA-KEY**: O segredo do webhook MUST poder ser trocado sem perder respostas: durante a
-  troca, o segredo atual e o anterior são aceitos.
+- **FR-041-INFRA-KEY**: A chave HMAC do webhook MUST poder ser trocada sem perder respostas: durante a
+  troca, a chave atual e a anterior são aceitas; como o CMV troca o Token da Empresa na hora, avisos
+  recusados no intervalo são recuperados pelo FR-052.
 - **FR-042-INFRA-REFRESH**: A credencial de acesso ao CMV é estática e configurada no servidor; não há
   renovação periódica nesta feature. Credencial recusada pelo CMV MUST ser tratada como
   indisponibilidade e registrada (sem expor a credencial).
@@ -333,8 +369,8 @@ reflete as contagens.
 - **FR-043**: O envio do app MUST carregar uma chave de idempotência gerada no aparelho por rascunho
   (reusada ao tentar de novo o mesmo rascunho). Reenvio de chave já confirmada devolve a mensagem já
   gravada sem nova chamada ao CMV; chave com envio em andamento há menos de 30 s é recusada com
-  "Sua mensagem ainda está sendo enviada. Aguarde um instante."; a chave é repassada à porta do CMV
-  para deduplicação do lado de lá quando a API oferecer **[a confirmar]**.
+  "Sua mensagem ainda está sendo enviada. Aguarde um instante."; a chave é repassada ao CMV como
+  `chaveIdempotencia` (CONTRATO-API-CMV-CLIENTE.md §1, 24 h — aguarda entrega do CMV).
 - **FR-044**: Se o CMV confirmar o envio e a gravação local falhar, o sistema MUST tentar gravar de novo
   (2 tentativas) e, persistindo a falha, responder ao app que a mensagem chegou à equipe e vai aparecer
   em instantes, guardando a confirmação para que o reenvio do mesmo rascunho na mesma instância grave
@@ -356,9 +392,11 @@ reflete as contagens.
   tente mais tarde." e foto da equipe vira o texto "A equipe enviou uma foto que não pôde ser guardada.".
 - **FR-049**: Conta de motorista desativada MUST NOT receber notificação push do chat; respostas a
   atendimentos já abertos continuam gravadas no histórico.
-- **FR-050**: A autenticação do webhook MUST usar assinatura por mensagem (HMAC com carimbo de tempo)
-  se o CMV oferecer; senão, segredo fixo com troca sem indisponibilidade (FR-041), com o risco de
-  reuso de evento por segredo vazado aceito por escrito no PR (decisão 7 do PLANO).
+- **FR-050**: A autenticação do webhook MUST usar a assinatura por mensagem que o CMV oferece
+  (`X-Assinatura-Conexao`, HMAC-SHA256 do corpo bruto, comparação em tempo constante — decisão 7 do
+  PLANO, ramo "HMAC"). A doc não traz carimbo de tempo: replay de aviso legítimo é neutralizado pela
+  idempotência (FR-019) e declarado no PR. A chave hoje é o Token da Empresa; o contrato pede um
+  segredo dedicado da conexão no mesmo cabeçalho (troca só de configuração, sem código).
 
 ### Restrições decididas pelo operador (PLANO.md — como, detalhado no plan)
 
