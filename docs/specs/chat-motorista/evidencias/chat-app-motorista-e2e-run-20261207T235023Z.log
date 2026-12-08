@@ -1,0 +1,20 @@
+
+Running 4 tests using 1 worker
+
+  ✓  1 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:32:7 › build COM a URL do chat › card visível com href exato, nova aba e noopener (568ms)
+  ✓  2 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:42:7 › build COM a URL do chat › /chat redireciona para a URL do chat (363ms)
+  -  3 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:54:7 › build SEM a URL do chat › card ausente na home
+  -  4 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:61:7 › build SEM a URL do chat › /chat mostra o estado vazio com volta para /movimento
+
+  2 skipped
+  2 passed (1.8s)
+
+Running 4 tests using 1 worker
+
+  -  1 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:32:7 › build COM a URL do chat › card visível com href exato, nova aba e noopener
+  -  2 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:42:7 › build COM a URL do chat › /chat redireciona para a URL do chat
+  ✓  3 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:54:7 › build SEM a URL do chat › card ausente na home (506ms)
+  ✓  4 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:61:7 › build SEM a URL do chat › /chat mostra o estado vazio com volta para /movimento (343ms)
+
+  2 skipped
+  2 passed (1.5s)

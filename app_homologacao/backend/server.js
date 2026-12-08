@@ -104,6 +104,9 @@ const hubFaturamentoRoutes = require('./routes/hub-faturamento');
 // (routes/hub-avisos.js).
 const hubAvisosRoutes = require('./routes/hub-avisos');
 const hubCampanhasRoutes = require('./routes/hub-campanhas');
+// chat-motorista (FASE 5) — webhook do CMV (corpo bruto, HMAC) e tela "Chat do app" do hub.
+const cmvWebhookRoutes = require('./routes/cmv-webhook');
+const hubChatAppRoutes = require('./routes/hub-chat-app');
 
 // hub-performance (S7 do hub de frota, FASE 2) — GET /api/v1/performance
 // (lista paginada + export CSV) e GET /api/v1/performance/resumo (cards/
@@ -230,6 +233,8 @@ app.options('*', cors({
   allowedHeaders: 'Content-Type, Authorization',
   credentials: true
 }));
+// chat-motorista: o HMAC do webhook é do corpo BRUTO — esta rota precisa vir ANTES do express.json().
+app.use('/api/v1/integracoes/cmv/webhook', cmvWebhookRoutes.router);
 app.use(express.json()); // Para entender JSON no corpo das requisições
 
 // grupo-unificado-filiais — Task 4.1: dummy hash fixo p/ equalizar timing (OWASP HIGH-001 / CWE-208) — lib/senha.js
@@ -2847,6 +2852,9 @@ app.use('/api/v1/avisos', hubAvisosRoutes.router);
 // requirePermission aplicados dentro do próprio router; foto usa express.raw NA ROTA.
 app.use('/api/v1/hub/campanhas', hubCampanhasRoutes.router);
 
+// chat-motorista — tela "Chat do app" (setores + saudação + saúde da fila). Permissão chat_app.configurar.
+app.use('/api/v1/hub/chat-app', hubChatAppRoutes.router);
+
 // adiantamento-motorista (tasks.md FASE 4.9) — /api/v1/adiantamentos
 // (módulo Adiantamentos do hub: solicitações, configuração, contas
 // bancárias, lotes, repasse). requireModuloAtivo/requirePermission
@@ -2916,6 +2924,13 @@ if (process.env.POSTGREST_URL) {
   // processo do backend (plan.md Constitution Check V) — mesmo padrão do
   // bloco hubPushWorker acima.
   adiantamentoWorker.iniciarTick();
+
+  // chat-motorista (tasks.md FASE 4) — worker de contatos do CMV (30 s). Fica quieto sem CMV_API_BASE_URL/CMV_CHAT_TOKEN.
+  try {
+    require('./lib/cmv-contato-sync').iniciarTick();
+  } catch (e) {
+    console.error('[cmv-sync] tick não iniciado');
+  }
 }
 
 // Iniciar o servidor

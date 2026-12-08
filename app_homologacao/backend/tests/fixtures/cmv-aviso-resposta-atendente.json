@@ -1,0 +1,28 @@
+{
+  "acao": "from_internal",
+  "sender": "554199999999",
+  "name": "554199999999",
+  "chamadoId": 15321,
+  "queueId": 5,
+  "fromMe": true,
+  "isGroup": false,
+  "companyId": 8,
+  "defaultWhatsapp_x": 27,
+  "backendURL": "https://backend_url.com.br",
+  "token_origin": "TOKEN-FALSO",
+  "eventoId": "9a3f2c1e-5b7d-4e8a-9c0f-1d2e3f4a5b6c",
+  "sequencia": 42,
+  "enviadoEm": "2026-11-12T10:53:19.570Z",
+  "origemDoEvento": "painel",
+  "mensagem": {
+    "id": 1669479,
+    "wid": "wamid.HBgMNTU0MTk5OTk5OTk5FQIAEhggQTUwOTY3QTAw",
+    "body": "Texto sintetico da resposta",
+    "fromMe": true,
+    "userId": 5,
+    "fromApp": false,
+    "mediaType": null,
+    "mediaUrl": null
+  },
+  "ticketData": { "id": 15321, "status": "open", "protocolo": "54212" }
+}

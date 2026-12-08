@@ -1,4 +1,5 @@
 import type { PrecacheEntry, SerwistGlobalConfig } from 'serwist';
+import { linkPermitido } from '../lib/notificacao-link.ts';
 import { CacheFirst, NetworkOnly, StaleWhileRevalidate, Serwist } from 'serwist';
 
 // Necessário para TypeScript reconhecer as variáveis de compilação do @serwist/next.
@@ -94,7 +95,7 @@ serwist.addEventListeners();
 
 // ──────────────────────────────────────────────────────────────────────────
 // push-motorista (tasks.md 6.4.1/6.4.2, contracts/motorista-push.md §Service
-// worker) — payload em claro é `{ avisoId, titulo, corpo }` (<=1024 bytes,
+// worker) — payload em claro é `{ avisoId, titulo, corpo, link? }` (<=1024 bytes,
 // sem PII, FR-012). Payload inválido é descartado SEM notificar.
 // ──────────────────────────────────────────────────────────────────────────
 
@@ -102,6 +103,7 @@ interface PayloadAviso {
   avisoId: number;
   titulo: string;
   corpo: string;
+  link?: string;
 }
 
 function parsePayloadAviso(event: PushEvent): PayloadAviso | null {
@@ -133,7 +135,9 @@ self.addEventListener('push', (event: PushEvent) => {
       body: payload.corpo,
       tag: `aviso-${payload.avisoId}`,
       icon: '/icons/icon-192x192.png',
-      data: { url: `/avisos/${payload.avisoId}` },
+      // D1b: o toque abre o link do aviso se passar na MESMA allowlist do app
+      // (nunca URL externa nem caminho fora dela); senão, /avisos/<id>.
+      data: { url: linkPermitido(payload.link) ?? `/avisos/${payload.avisoId}` },
     }),
   );
 });

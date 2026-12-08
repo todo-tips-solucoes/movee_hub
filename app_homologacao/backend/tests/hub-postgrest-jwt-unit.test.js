@@ -312,4 +312,15 @@ describe('lib/hub-postgrest-jwt — alg-pinning (research.md Decision 12, owasp-
     // um payload forjado com alg=none, qualquer que seja a mensagem exata.
     assert.throws(() => jwt.verify(tokenNone, TEST_SECRET, { algorithms: ['HS256'] }));
   });
+
+  test('cmvSyncWorker/cmvWebhook: claim só com === true (string "true" não emite)', () => {
+    for (const [opt, claim] of [['cmvSyncWorker', 'hub_cmv_sync_worker'], ['cmvWebhook', 'hub_cmv_webhook']]) {
+      comSecret(TEST_SECRET, (generateHubPostgrestJWT) => {
+        assert.equal(jwt.decode(generateHubPostgrestJWT({ [opt]: true }))[claim], true);
+        assert.equal(claim in jwt.decode(generateHubPostgrestJWT({ [opt]: 'true' })), false);
+        assert.equal(claim in jwt.decode(generateHubPostgrestJWT({ [opt]: false })), false);
+        assert.equal(claim in jwt.decode(generateHubPostgrestJWT({})), false);
+      });
+    }
+  });
 });

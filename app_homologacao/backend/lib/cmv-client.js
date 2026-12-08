@@ -1,0 +1,237 @@
+// Cliente da API do CMV (Chat Master Veloz) — único ponto do backend que fala com ela nesta
+// feature. Contrato: docs/specs/chat-motorista/contracts/cmv-api.md.
+//
+// Regras duras: nenhuma exceção do transporte propaga (vira CmvErro); o log nunca leva URL com
+// corpo, token, cabeçalho, nome, telefone ou CPF; a mensagem de erro do CMV nunca é guardada.
+
+const https = require('node:https');
+const crypto = require('node:crypto');
+
+class CmvErro extends Error {
+  constructor(tipo, codigo, status) {
+    super(codigo);
+    this.name = 'CmvErro';
+    this.tipo = tipo; // 'negocio' | 'indisponivel'
+    this.codigo = codigo;
+    this.status = status;
+  }
+}
+
+// --- funções puras -----------------------------------------------------------------------------
+
+function extrairLista(corpo) {
+  let lista = null;
+  if (Array.isArray(corpo)) lista = corpo;
+  else if (corpo && typeof corpo === 'object') {
+    for (const k of ['queues', 'data', 'rows']) {
+      if (Array.isArray(corpo[k])) {
+        lista = corpo[k];
+        break;
+      }
+    }
+  }
+  if (!lista) return [];
+  const saida = [];
+  for (const it of lista) {
+    if (!it || typeof it !== 'object') continue;
+    const nome = typeof (it.name ?? it.nome) === 'string' ? (it.name ?? it.nome).trim() : '';
+    if (Number.isInteger(it.id) && it.id > 0 && nome) saida.push({ id: it.id, nome });
+  }
+  return saida;
+}
+
+function idValido(v) {
+  if (Number.isInteger(v) && v > 0) return v;
+  if (typeof v === 'string' && /^[0-9A-Za-z_-]{1,64}$/.test(v)) return v;
+  return null;
+}
+
+function extrairId(corpo) {
+  if (!corpo || typeof corpo !== 'object') return null;
+  for (const c of [corpo.id, corpo.contact?.id, corpo.data?.id]) {
+    const id = idValido(c);
+    if (id !== null) return id;
+  }
+  return null;
+}
+
+/** CPF → '000.000.000-00' ou null (só aceita 11 dígitos). */
+function formatarCpf(cpf) {
+  const d = String(cpf ?? '').replace(/\D/g, '');
+  if (d.length !== 11) return null;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
+function montarNomeContato(nome, cpf) {
+  const base = String(nome ?? '').trim().replace(/\s+/g, ' ');
+  const fmt = formatarCpf(cpf);
+  return { nome: `${base} — ${fmt ? `CPF ${fmt}` : 'CPF pendente'}`, cpfPendente: !fmt, cpfFormatado: fmt };
+}
+
+/** Telefone do webhook → formas com e sem o 9 após o DDD (só números com DDI 55). */
+function variantesTelefoneBR(s) {
+  const d = String(s ?? '').replace(/\D/g, '');
+  if (!d.startsWith('55')) return [];
+  if (d.length === 13 && d[4] === '9') return [d, d.slice(0, 4) + d.slice(5)];
+  if (d.length === 13) return [d];
+  if (d.length === 12) return [d, `${d.slice(0, 4)}9${d.slice(4)}`];
+  return [];
+}
+
+/** HMAC do webhook (F13): tamanho diferente compara contra o próprio esperado e recusa, sem atalho. */
+function assinaturaConfere(corpoBuffer, cabecalho, chave) {
+  if (!chave) return false;
+  const esperado = Buffer.from('sha256=' + crypto.createHmac('sha256', chave).update(corpoBuffer).digest('hex'));
+  const recebido = Buffer.from(typeof cabecalho === 'string' ? cabecalho : '');
+  if (recebido.length !== esperado.length) {
+    crypto.timingSafeEqual(esperado, esperado);
+    return false;
+  }
+  return crypto.timingSafeEqual(recebido, esperado);
+}
+
+// --- cliente -----------------------------------------------------------------------------------
+
+function classificar(status) {
+  if (status === 401 || status === 403) return new CmvErro('indisponivel', 'CREDENCIAL_RECUSADA', status);
+  if (status === 429 || status >= 500) return new CmvErro('indisponivel', 'CMV_INDISPONIVEL', status);
+  return new CmvErro('negocio', 'CMV_RECUSOU', status);
+}
+
+function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = https.request, log = console } = {}) {
+  const base = String(env.CMV_API_BASE_URL || '').replace(/\/+$/, '');
+  const token = env.CMV_CHAT_TOKEN || '';
+  const timeoutMs = Number(env.CMV_TIMEOUT_MS) > 0 ? Number(env.CMV_TIMEOUT_MS) : 10000;
+  const httpsOk = /^https:\/\//i.test(base); // guarda:G-HTTPS
+  const ligado = httpsOk && !!token;
+  if (base && !httpsOk) log.warn('[cmv] integração desligada: base_url_sem_https');
+
+  const registrar = (operacao, erro) =>
+    log.warn(`[cmv] operacao=${operacao} codigo=${erro.codigo} status=${erro.status ?? 0}`);
+
+  const falhar = (operacao, erro) => {
+    registrar(operacao, erro);
+    throw erro;
+  };
+
+  const headers = () => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
+
+  async function chamar(operacao, metodo, caminho, corpo, { lerCorpo = false, aceita404 = false } = {}) {
+    let res;
+    try {
+      res = await fetchImpl(base + caminho, {
+        method: metodo,
+        headers: headers(),
+        body: corpo === undefined ? undefined : JSON.stringify(corpo),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      return falhar(operacao, new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
+    }
+    if (aceita404 && res.status === 404) return null;
+    if (res.status < 200 || res.status > 299) {
+      try {
+        res.body?.cancel?.();
+      } catch {
+        /* nada */
+      }
+      return falhar(operacao, classificar(res.status));
+    }
+    if (!lerCorpo) {
+      try {
+        res.body?.cancel?.();
+      } catch {
+        /* nada */
+      }
+      return true;
+    }
+    return res.json().catch(() => null);
+  }
+
+  // GET com corpo JSON (F11): fetch não permite, por isso https.request (R4).
+  function buscarContatoHttp(numero) {
+    return new Promise((resolve, reject) => {
+      const url = new URL(base + '/api/contacts/single');
+      const payload = JSON.stringify({ number: String(numero ?? '').replace(/\D/g, '') });
+      const req = httpsRequest(
+        url,
+        { method: 'GET', headers: { ...headers(), 'Content-Length': Buffer.byteLength(payload) } },
+        (res) => {
+          const partes = [];
+          res.on('data', (c) => partes.push(c));
+          res.on('error', () => reject(new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0)));
+          res.on('end', () => {
+            if (res.statusCode === 404) return resolve(null);
+            if (res.statusCode < 200 || res.statusCode > 299) return reject(classificar(res.statusCode));
+            try {
+              resolve(JSON.parse(Buffer.concat(partes).toString('utf8')));
+            } catch {
+              resolve(null);
+            }
+          });
+        },
+      );
+      req.setTimeout(timeoutMs, () => req.destroy(new Error('timeout')));
+      req.on('error', (e) => reject(e instanceof CmvErro ? e : new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0)));
+      req.end(payload);
+    });
+  }
+
+  const comCpf = (obj, cpf) => {
+    const fmt = formatarCpf(cpf);
+    return fmt ? { ...obj, cpfcnpj: fmt } : obj;
+  };
+
+  return {
+    ativo: () => ligado,
+
+    async listarSetores() {
+      return extrairLista(await chamar('listarSetores', 'GET', '/api/company/queues', undefined, { lerCorpo: true }));
+    },
+
+    // Só queueIds e greetingMessage: sem whatsappId a API edita a própria conexão do token (F7).
+    async atualizarConexao({ setorIds, saudacao }) {
+      await chamar('atualizarConexao', 'POST', '/api/whatsapp/update', { queueIds: setorIds, greetingMessage: saudacao });
+    },
+
+    async buscarContato(numero) {
+      let corpo;
+      try {
+        corpo = await buscarContatoHttp(numero);
+      } catch (e) {
+        return falhar('buscarContato', e instanceof CmvErro ? e : new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
+      }
+      return corpo === null ? null : extrairId(corpo);
+    },
+
+    async criarContato({ nome, numero, cpf }) {
+      const corpo = await chamar('criarContato', 'POST', '/api/contacts', comCpf({ name: nome, number: numero }, cpf), {
+        lerCorpo: true,
+      });
+      return extrairId(corpo);
+    },
+
+    async atualizarContato({ id, nome, numero, cpf }) {
+      await chamar('atualizarContato', 'POST', '/api/contact/update', comCpf({ id, name: nome, number: numero }, cpf));
+    },
+  };
+}
+
+let instancia;
+/** Instância padrão (lazy) lendo process.env. */
+function clienteCmv() {
+  if (!instancia) instancia = criarClienteCmv();
+  return instancia;
+}
+
+module.exports = {
+  criarClienteCmv,
+  clienteCmv,
+  CmvErro,
+  extrairLista,
+  extrairId,
+  formatarCpf,
+  montarNomeContato,
+  variantesTelefoneBR,
+  assinaturaConfere,
+};

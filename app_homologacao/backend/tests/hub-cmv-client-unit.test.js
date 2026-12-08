@@ -1,0 +1,159 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
+const {
+  criarClienteCmv, CmvErro, extrairLista, extrairId, montarNomeContato, variantesTelefoneBR, assinaturaConfere,
+} = require('../lib/cmv-client');
+
+const ENV = { CMV_API_BASE_URL: 'https://cmv.exemplo', CMV_CHAT_TOKEN: 'TOKEN-FALSO' };
+const resp = (status, corpo) => ({ status, json: async () => corpo, body: { cancel() {} } });
+
+function espiaoLog() {
+  const linhas = [];
+  return { linhas, warn: (m) => linhas.push(String(m)), info: (m) => linhas.push(String(m)), error: (m) => linhas.push(String(m)) };
+}
+
+function cliente({ fetchImpl, httpsRequest, env = ENV, log = espiaoLog() } = {}) {
+  return { log, c: criarClienteCmv({ env, fetchImpl: fetchImpl || (async () => resp(200, {})), httpsRequest, log }) };
+}
+
+// https.request falso: responde com status/corpo e guarda o que foi enviado.
+function httpsFalso(status, corpo, { erro = false } = {}) {
+  const chamadas = [];
+  const fn = (url, opts, cb) => {
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    req.destroy = () => {};
+    req.end = (payload) => {
+      chamadas.push({ url: String(url), opts, payload });
+      if (erro) return setImmediate(() => req.emit('error', new Error('rede')));
+      const res = new EventEmitter();
+      res.statusCode = status;
+      cb(res);
+      res.emit('data', Buffer.from(JSON.stringify(corpo)));
+      res.emit('end');
+    };
+    return req;
+  };
+  fn.chamadas = chamadas;
+  return fn;
+}
+
+test('classificação de erros HTTP', async () => {
+  for (const [status, codigo, tipo] of [
+    [401, 'CREDENCIAL_RECUSADA', 'indisponivel'], [403, 'CREDENCIAL_RECUSADA', 'indisponivel'],
+    [429, 'CMV_INDISPONIVEL', 'indisponivel'], [500, 'CMV_INDISPONIVEL', 'indisponivel'],
+    [422, 'CMV_RECUSOU', 'negocio'],
+  ]) {
+    const { c } = cliente({ fetchImpl: async () => resp(status, {}) });
+    await assert.rejects(c.listarSetores(), (e) => e instanceof CmvErro && e.codigo === codigo && e.tipo === tipo && e.status === status);
+  }
+});
+
+test('timeout/rede viram CMV_INDISPONIVEL sem propagar a exceção original', async () => {
+  const { c } = cliente({ fetchImpl: async () => { throw new Error('ECONNRESET segredo'); } });
+  await assert.rejects(c.listarSetores(), (e) => e instanceof CmvErro && e.codigo === 'CMV_INDISPONIVEL' && !/segredo/.test(e.message));
+});
+
+test('http:// ou sem token → ativo()=false e zero chamadas', async () => {
+  let n = 0;
+  const f = async () => { n++; return resp(200, {}); };
+  assert.equal(cliente({ fetchImpl: f, env: { CMV_API_BASE_URL: 'http://x', CMV_CHAT_TOKEN: 't' } }).c.ativo(), false);
+  assert.equal(cliente({ fetchImpl: f, env: { CMV_API_BASE_URL: 'https://x' } }).c.ativo(), false);
+  assert.equal(cliente({ fetchImpl: f }).c.ativo(), true);
+  assert.equal(n, 0);
+});
+
+test('atualizarConexao envia só queueIds e greetingMessage', async () => {
+  let visto;
+  const { c } = cliente({ fetchImpl: async (url, o) => { visto = { url, o }; return resp(200, {}); } });
+  await c.atualizarConexao({ setorIds: [1, 2], saudacao: 'Oi' });
+  assert.equal(visto.url, 'https://cmv.exemplo/api/whatsapp/update');
+  assert.deepEqual(JSON.parse(visto.o.body), { queueIds: [1, 2], greetingMessage: 'Oi' });
+  assert.equal(visto.o.headers.Authorization, 'Bearer TOKEN-FALSO');
+});
+
+test('criarContato sem CPF omite cpfcnpj; com CPF formata', async () => {
+  const corpos = [];
+  const { c } = cliente({ fetchImpl: async (u, o) => { corpos.push(JSON.parse(o.body)); return resp(200, { id: 9 }); } });
+  assert.equal(await c.criarContato({ nome: 'A', numero: '5541999999999', cpf: null }), 9);
+  await c.criarContato({ nome: 'A', numero: '5541999999999', cpf: '12345678900' });
+  assert.equal('cpfcnpj' in corpos[0], false);
+  assert.equal(corpos[1].cpfcnpj, '123.456.789-00');
+});
+
+test('atualizarContato envia id, name, number', async () => {
+  let corpo;
+  const { c } = cliente({ fetchImpl: async (u, o) => { corpo = JSON.parse(o.body); return resp(200, {}); } });
+  await c.atualizarContato({ id: 7, nome: 'A', numero: '55', cpf: null });
+  assert.deepEqual(corpo, { id: 7, name: 'A', number: '55' });
+});
+
+test('buscarContato: GET com corpo {number}; 404 → null; 200 → id', async () => {
+  const ok = httpsFalso(200, { id: 33 });
+  const r = cliente({ httpsRequest: ok });
+  assert.equal(await r.c.buscarContato('+55 (41) 99999-9999'), 33);
+  assert.equal(ok.chamadas[0].opts.method, 'GET');
+  assert.deepEqual(JSON.parse(ok.chamadas[0].payload), { number: '5541999999999' });
+  assert.equal(await cliente({ httpsRequest: httpsFalso(404, {}) }).c.buscarContato('5541999999999'), null);
+  await assert.rejects(cliente({ httpsRequest: httpsFalso(500, {}) }).c.buscarContato('1'), (e) => e.codigo === 'CMV_INDISPONIVEL');
+  await assert.rejects(cliente({ httpsRequest: httpsFalso(0, {}, { erro: true }) }).c.buscarContato('1'), (e) => e.codigo === 'CMV_INDISPONIVEL');
+});
+
+test('extrairLista tolera formatos e descarta itens inválidos', () => {
+  const itens = [{ id: 1, name: 'A' }, { id: 0, name: 'B' }, { id: 2 }, null, { id: 3, nome: 'C' }];
+  const esperado = [{ id: 1, nome: 'A' }, { id: 3, nome: 'C' }];
+  assert.deepEqual(extrairLista(itens), esperado);
+  for (const k of ['queues', 'data', 'rows']) assert.deepEqual(extrairLista({ [k]: itens }), esperado);
+  assert.deepEqual(extrairLista('x'), []);
+  assert.deepEqual(extrairLista(null), []);
+});
+
+test('extrairId', () => {
+  assert.equal(extrairId({ id: 5 }), 5);
+  assert.equal(extrairId({ id: 'abc-1' }), 'abc-1');
+  assert.equal(extrairId({ contact: { id: 6 } }), 6);
+  assert.equal(extrairId({ data: { id: 7 } }), 7);
+  assert.equal(extrairId({}), null);
+  assert.equal(extrairId({ id: 'a b' }), null);
+  assert.equal(extrairId(null), null);
+});
+
+test('montarNomeContato', () => {
+  assert.deepEqual(
+    montarNomeContato('  Fulano   da  Silva ', '12345678900'),
+    { nome: 'Fulano da Silva — CPF 123.456.789-00', cpfPendente: false, cpfFormatado: '123.456.789-00' },
+  );
+  assert.equal(montarNomeContato('Fulano', null).nome, 'Fulano — CPF pendente');
+  assert.equal(montarNomeContato('Fulano', '123').cpfPendente, true);
+});
+
+test('variantesTelefoneBR', () => {
+  assert.deepEqual(variantesTelefoneBR('5541999999999'), ['5541999999999', '554199999999']);
+  assert.deepEqual(variantesTelefoneBR('554199999999'), ['554199999999', '5541999999999']);
+  assert.deepEqual(variantesTelefoneBR('+55 (41) 99999-9999'), ['5541999999999', '554199999999']);
+  assert.deepEqual(variantesTelefoneBR('41999999999'), []);
+  assert.deepEqual(variantesTelefoneBR(null), []);
+});
+
+test('assinaturaConfere', () => {
+  const corpo = Buffer.from('{"a":1}');
+  const bom = 'sha256=' + crypto.createHmac('sha256', 'K').update(corpo).digest('hex');
+  assert.equal(assinaturaConfere(corpo, bom, 'K'), true);
+  assert.equal(assinaturaConfere(corpo, bom.slice(0, -1) + (bom.endsWith('0') ? '1' : '0'), 'K'), false);
+  assert.equal(assinaturaConfere(corpo, undefined, 'K'), false);
+  assert.equal(assinaturaConfere(corpo, bom + 'x', 'K'), false);
+  assert.equal(assinaturaConfere(corpo, bom.slice(7), 'K'), false);
+  assert.equal(assinaturaConfere(corpo, bom, ''), false);
+  assert.equal(assinaturaConfere(Buffer.from('{"a":2}'), bom, 'K'), false);
+});
+
+test('log nunca leva token, CPF, telefone ou nome', async () => {
+  const log = espiaoLog();
+  const { c } = cliente({ log, fetchImpl: async () => resp(422, { message: 'Fulano 12345678900' }) });
+  await assert.rejects(c.criarContato({ nome: 'Fulano Secreto', numero: '5541988887777', cpf: '12345678900' }));
+  const tudo = log.linhas.join('\n');
+  assert.match(tudo, /\[cmv\] operacao=criarContato codigo=CMV_RECUSOU status=422/);
+  for (const proibido of ['TOKEN-FALSO', '12345678900', '5541988887777', 'Fulano', '123.456']) assert.equal(tudo.includes(proibido), false);
+});
