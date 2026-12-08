@@ -156,6 +156,20 @@ test('push: payload válido -> showNotification chamado com titulo/corpo/tag/ico
   assert.deepEqual(chamada.options.data, { url: '/avisos/42' });
 });
 
+test('push D1b: link da allowlist ("/chat") vira data.url', async () => {
+  showNotificationCalls.length = 0;
+  await dispararPush({ avisoId: 7, titulo: 'Nova resposta no chat', corpo: 'x', link: '/chat' });
+  assert.deepEqual(showNotificationCalls[0].options.data, { url: '/chat' });
+});
+
+test('push D1b: link fora da allowlist ou externo -> cai em /avisos/<id>', async () => {
+  for (const link of ['https://evil.example/x', '//evil.example', '/qualquer', 42, null]) {
+    showNotificationCalls.length = 0;
+    await dispararPush({ avisoId: 8, titulo: 't', corpo: 'c', link });
+    assert.deepEqual(showNotificationCalls[0].options.data, { url: '/avisos/8' }, `link=${String(link)}`);
+  }
+});
+
 test('push: payload sem data (event.data null) -> descartado, showNotification NÃO chamado', () => {
   showNotificationCalls.length = 0;
   const p = dispararPush(undefined);

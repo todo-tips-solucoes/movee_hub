@@ -250,6 +250,10 @@ Ref: spec US4, FR-008; plan §CSS (mapa protótipo → âncora); `CSSDOC/referen
 - [x] 9.4.1 Revisor independente (subagente sem acesso a esta conversa, só ao diff `main...HEAD`, à spec e aos contratos) julga pelos 4 pilares + rito 1b; cada achado **medido** antes de aceitar (procede / não procede / dívida declarada), com a medição em `EV/revisao.md`. Achado procedente que fira um pilar bloqueia o PR: corrigir, repetir 9.1–9.3 do que foi tocado.
 - [x] 9.4.2 Rascunho do corpo do PR em `EV/pr.md`: o que muda, riscos aceitos (spec §Riscos), verificação com números, fora do escopo, D1–D4 e o que a FASE 1 reverteu. Sem abrir PR (autorização por etapa).
 
+### 9.5 D1b - toque no push abre o link `[C]`
+
+- [x] 9.5.1 D1b - toque no push abre o link: worker inclui `link` (de `NotificacaoMotorista.link`, migration `0137` so ao claim do worker) no payload `{avisoId, titulo, corpo, link?}`; `app/sw.ts` abre o `link` se `linkPermitido` (mesma allowlist de `lib/notificacao-link.ts`), senao `/avisos/<id>`. Testes: `hub-push-worker-unit` (com/sem link/falha de leitura), `app/sw.test.ts`, `lib/notificacao-link.test.ts`; controle negativo com guarda anti-oco. Evidencia em `EV/gates.md` e `EV/pr.md`.
+
 ---
 
 ## FASE 10 - Paradas do operador (rito de produção)
@@ -269,7 +273,7 @@ pergunta e encerra a onda; ninguém executa por conta própria.
 
 ### 10.3 Migration, deploy e carga `[C]`
 
-- [ ] 10.3.1 P5 — merge (squash) antes do deploy; migration 0136 no `hub_homolog` com `pg_dump -t` antes; build dos 3 serviços da `main` com tag `<rótulo>-<sha7>`, `docker service update --image` com rollback anotado, smoke e prova de bundle (URL do chat no bundle do M); `ModuloEntidade` do `chat_app` para a entidade Movee.
+- [ ] 10.3.1 P5 — merge (squash) antes do deploy; migrations 0136 e 0137 no `hub_homolog` com `pg_dump -t` antes; build dos 3 serviços da `main` com tag `<rótulo>-<sha7>`, `docker service update --image` com rollback anotado, smoke e prova de bundle (URL do chat no bundle do M); `ModuloEntidade` do `chat_app` para a entidade Movee.
 - [ ] 10.3.2 P6 — `SELECT hub_cmv_contato_carga_inicial();` e acompanhar o painel até a fila zerar.
 
 ---

@@ -252,6 +252,38 @@ describe('processarEntrega — ciclo pendente->processando->{aceito|morta|falha}
   });
 });
 
+describe('payload do push — link do aviso (D1b)', () => {
+  async function payloadEnviado(respostaLink) {
+    const enviados = [];
+    const deps = criarDepsBase({
+      hubPostgrestRequest: async (endpoint) => {
+        if (endpoint.startsWith('Aviso?id=eq.')) return [{ id: 9, titulo: 'T', corpo: 'C' }];
+        if (endpoint.startsWith('NotificacaoMotorista?aviso_id=eq.9')) {
+          if (respostaLink instanceof Error) throw respostaLink;
+          return respostaLink;
+        }
+        if (endpoint === 'rpc/hub_push_reivindicar') {
+          return [{ entrega_id: 1, endpoint: 'https://fcm.googleapis.com/x/y', p256dh: 'p', auth: 'a' }];
+        }
+        return [];
+      },
+      enviarPush: async (_sub, texto) => { enviados.push(JSON.parse(texto)); return { statusCode: 201 }; },
+    });
+    await processarAviso(9, deps);
+    return enviados[0];
+  }
+
+  test('com link -> payload {avisoId,titulo,corpo,link}', async () => {
+    assert.deepEqual(await payloadEnviado([{ link: '/chat' }]), { avisoId: 9, titulo: 'T', corpo: 'C', link: '/chat' });
+  });
+  test('sem link (vazio) -> payload igual ao de antes, sem a chave link', async () => {
+    assert.deepEqual(await payloadEnviado([]), { avisoId: 9, titulo: 'T', corpo: 'C' });
+  });
+  test('leitura do link falha (ex.: migration 0137 não aplicada) -> payload sem link, push segue', async () => {
+    assert.deepEqual(await payloadEnviado(new Error('permission denied')), { avisoId: 9, titulo: 'T', corpo: 'C' });
+  });
+});
+
 describe('executarComPool (5.1.4 — concorrência limitada)', () => {
   test('respeita o limite máximo de execuções simultâneas', async () => {
     let emVoo = 0;

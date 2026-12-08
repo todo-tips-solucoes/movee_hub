@@ -29,7 +29,7 @@
  *   rede genuíno — ambos elegíveis a retry/transitório). Ver
  *   node_modules/web-push/src/web-push-lib.js:338-344,369-403 (lido nesta
  *   sessão) e README "Returns" (statusCode só em resposta HTTP real).
- * - payload `{ avisoId, titulo, corpo }`, TTL 259200 (72h), urgency
+ * - payload `{ avisoId, titulo, corpo, link? }` (link = NotificacaoMotorista.link do aviso, D1b), TTL 259200 (72h), urgency
  *   'normal', timeout 10000 (contracts/motorista-push.md §Payload).
  * - logs (5.4): nunca o endpoint completo, p256dh/auth ou a chave privada —
  *   só os 8 primeiros hex do `endpoint_hash` (lib/hub-push-log.js).
@@ -245,6 +245,23 @@ async function obterAvisoResumo(avisoId, deps) {
   return (Array.isArray(linhas) && linhas[0]) || null;
 }
 
+/**
+ * D1b: link do aviso (NotificacaoMotorista.link — já validado pelo CHECK do banco; o app valida de novo).
+ * Best-effort: qualquer falha (inclusive migration 0137 ainda não aplicada) = sem link = payload de sempre.
+ */
+async function obterLinkAviso(avisoId, deps) {
+  try {
+    const linhas = await deps.hubPostgrestRequest(
+      `NotificacaoMotorista?aviso_id=eq.${avisoId}&link=not.is.null&select=link&limit=1`,
+      'GET', null, { hubPushWorker: true },
+    );
+    const link = Array.isArray(linhas) && linhas[0] && linhas[0].link;
+    return typeof link === 'string' && link ? link : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
 /** Reivindica e processa lotes de UM aviso até esgotar os pendentes. */
 async function processarAvisoInterno(avisoId, deps) {
   const chave = await obterChave(deps);
@@ -259,7 +276,8 @@ async function processarAvisoInterno(avisoId, deps) {
   });
   if (!aviso) return;
 
-  const payload = { avisoId, titulo: aviso.titulo, corpo: aviso.corpo };
+  const link = await obterLinkAviso(avisoId, deps);
+  const payload = { avisoId, titulo: aviso.titulo, corpo: aviso.corpo, ...(link ? { link } : {}) };
 
   for (let iteracao = 0; iteracao < MAX_ITERACOES_POR_AVISO; iteracao += 1) {
     const leaseToken = deps.gerarLeaseToken();

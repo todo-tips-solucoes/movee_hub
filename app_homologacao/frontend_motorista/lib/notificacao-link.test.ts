@@ -33,4 +33,6 @@ test('linkPermitido: recusa rota fora da allowlist (defesa em profundidade)', ()
   assert.equal(linkPermitido('/campanhas/'), null);
   assert.equal(linkPermitido('/chat/1'), null);
   assert.equal(linkPermitido('/chats'), null);
+  assert.equal(linkPermitido('//evil.example'), null);
+  assert.equal(linkPermitido('/qualquer'), null);
 });

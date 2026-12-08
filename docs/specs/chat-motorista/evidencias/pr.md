@@ -28,10 +28,9 @@ Titulo: `feat(chat-motorista): chat do motorista pelo Chat Externo do CMV (card,
 
 ## Fora do escopo
 - Tela propria de conversa, mensagens/fotos no hub, simulador do CMV (decisao 13).
-- Toque na notificacao do SO abrir `/chat` (ver D1 abaixo).
 
 ## D1-D4
-- **D1** push grava `link='/chat'` e o app tem `/chat`; a lista de notificacoes do app navega a `/chat`. **Ponto aberto:** o `sw.ts` abre sempre `/avisos/<id>` e o worker de push nao envia `link`; honrar o link no toque do push do SO exige mexer no `sw.ts` e no worker (DECISAO-PENDENTE).
+- **D1** push grava `link='/chat'` e o app tem `/chat`; a lista de notificacoes do app navega a `/chat`. **D1b:** o toque no push do SO abre o `link` do aviso: o worker coloca `link` no payload (`{avisoId,titulo,corpo,link?}`, lido de `NotificacaoMotorista.link` pela migration aditiva `0137`, so ao claim do worker e so as colunas `aviso_id`/`link`) e o `sw.ts` o usa se passar na MESMA allowlist do app (`linkPermitido`), senao `/avisos/<id>`. Sem a 0137 aplicada o worker segue sem link (payload de antes).
 - **D2** subtitulo do card: "Converse com as equipes da Movee".
 - **D3** telefone em mais de uma conta: sem push (`ambiguo`, contado na saude).
 - **D4** depende da conferencia do operador no painel do CMV (L6).
