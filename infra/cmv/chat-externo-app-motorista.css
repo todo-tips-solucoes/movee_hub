@@ -4,50 +4,61 @@
  * ONDE COLAR: Configuracoes > Empresas > editar a empresa > aba Configuracoes > campo "CSS do Chat Externo
  * (Modo Alternativo)". NAO colar em "CSS desta empresa": o CSS da plataforma nao chega nessa pagina (marcacao propria).
  *
- * Catalogo de ancoras: versao WS-30.388.0 (CSS/12-chat-externo.md). Todos os seletores comecam por
- * .custom-css-chat-app[data-canal-estado] (a pagina do canal, nao a do modo alternativo).
+ * Catalogo de ancoras: versao WS-30.388.0 (CSS/12-chat-externo.md).
  * Valores = tema claro do app (frontend_motorista/app/globals.css). O tema escuro nao esta documentado para esta pagina:
  * fundo e texto vao sempre na mesma regra, para nunca ficar texto claro em fundo claro.
- * Sem classes internas do MUI/JSS, sem as classes out/in (out = mensagem do VISITANTE; usar data-autor). Sem prioridade forcada.
+ * Sem classes internas do MUI/JSS, sem as classes out/in (out = mensagem do VISITANTE; usar data-autor).
+ *
+ * Por que o arquivo e assim (medido no DOM/CSSOM da pagina publica em 2026-12-08):
+ *  1. data-canal-estado SO existe na pagina da conversa (link h=); na entrada (e=) a raiz nao tem o atributo.
+ *     Por isso a CONVERSA mantem o prefixo .custom-css-chat-app[data-canal-estado] (nao atinge o Modo Alternativo)
+ *     e a ENTRADA (.custom-css-chat-entrada*) fica SEM o prefixo (a ancora ja e exclusiva do link e=).
+ *  2. O CSS base estiliza por ID (#app, #header, #composer, #send...): seletor so de classes perde mesmo vindo depois.
+ *     Nesses alvos (raiz, topo, titulo, avatar, faixas, barra de digitacao, campo, enviar, anexar/emoji, lista,
+ *     nova conversa) a declaracao leva !important (admitido em 01-fundamentos.md). Baloes, hora, divisor e itens
+ *     da lista sao estilizados so por classe no CSS base: la a regra vence sem !important.
+ *     O fundo da tela de entrada (#screen.com-entrada) usa .custom-css-chat-screen:has(.custom-css-chat-entrada).
+ *  3. Regras de .custom-css-chat-loading* removidas: nao ha ancora documentada que as limite ao canal sem atingir
+ *     o Modo Alternativo.
+ * Este comentario de cabecalho nao chega a pagina (o CMV o descarta) — e esperado.
  *
  * COMO DESFAZER: apague o bloco entre os marcadores CMV-INICIO app-motorista e CMV-FIM (ou o arquivo todo).
  *
- * NAO TESTADO NO PAINEL REAL (parada P4 do operador): se algum bloco nao vencer o CSS da pagina, conferir no Inspecionar
- * e so entao considerar forcar a prioridade; tambem a pergunta D4 (aparencia no celular) e a regra --wa-input.
+ * Validacao final: colar no painel e conferir no celular a entrada (e=) e uma conversa real (h=).
  */
 
 /* CMV-INICIO app-motorista: fundo e fonte */
 .custom-css-chat-app[data-canal-estado] {
-  background: #f9f2e8;
-  color: #0f1849;
-  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  background: #f9f2e8 !important;
+  color: #0f1849 !important;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: topo */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-header {
-  background: rgba(255, 255, 255, .96);
-  color: #0f1849;
-  border-bottom: 1px solid #e7ddcd;
+  background: rgba(255, 255, 255, .96) !important;
+  color: #0f1849 !important;
+  border-bottom: 1px solid #e7ddcd !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: titulo e status */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-title {
-  color: #0f1849;
-  font-size: 16px;
-  font-weight: 800;
+  color: #0f1849 !important;
+  font-size: 16px !important;
+  font-weight: 800 !important;
 }
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-subtitle {
-  color: #5a6a87;
-  font-size: 12px;
-  font-weight: 700;
+  color: #5a6a87 !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: avatar do topo */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-avatar {
-  border-radius: 12px;
+  border-radius: 12px !important;
 }
 /* CMV-FIM */
 
@@ -95,55 +106,55 @@
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-canal-encerrado,
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-canal-bloqueada,
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-banner {
-  background: #ffffff;
-  color: #0f1849;
-  border: 1px solid #e7ddcd;
-  border-radius: 16px;
+  background: #ffffff !important;
+  color: #0f1849 !important;
+  border: 1px solid #e7ddcd !important;
+  border-radius: 16px !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: barra de digitacao */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-composer {
-  background: #ffffff;
-  color: #0f1849;
-  border-top: 1px solid #e7ddcd;
+  background: #ffffff !important;
+  color: #0f1849 !important;
+  border-top: 1px solid #e7ddcd !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: campo */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-input-wrap {
-  background: #f9f2e8;
-  color: #0f1849;
-  border: 1px solid #e7ddcd;
-  border-radius: 22px;
-  --wa-input: #f9f2e8;
+  background: #f9f2e8 !important;
+  color: #0f1849 !important;
+  border: 1px solid #e7ddcd !important;
+  border-radius: 22px !important;
+  --wa-input: #f9f2e8 !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: enviar */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-send {
-  background: #2c67ea;
-  color: #ffffff;
-  border-radius: 999px;
-  min-width: 44px;
-  min-height: 44px;
+  background: #2c67ea !important;
+  color: #ffffff !important;
+  border-radius: 999px !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: anexar e emoji */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-attach-btn,
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-emoji-btn {
-  color: #0f1849;
-  min-width: 44px;
-  min-height: 44px;
+  color: #0f1849 !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: lista (computador) */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-sidebar {
-  background: #ffffff;
-  color: #0f1849;
-  border-right: 1px solid #e7ddcd;
+  background: #ffffff !important;
+  color: #0f1849 !important;
+  border-right: 1px solid #e7ddcd !important;
 }
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-list-item {
   background: #ffffff;
@@ -162,61 +173,54 @@
 
 /* CMV-INICIO app-motorista: nova conversa */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-canal-nova-conversa {
-  background: transparent;
-  color: #2c67ea;
-  border: 1px solid #2c67ea;
-  border-radius: 999px;
+  background: transparent !important;
+  color: #2c67ea !important;
+  border: 1px solid #2c67ea !important;
+  border-radius: 999px !important;
 }
 /* CMV-FIM */
 
 /* CMV-INICIO app-motorista: entrada e= */
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada {
+.custom-css-chat-entrada {
   background: #ffffff;
   color: #0f1849;
   border: 1px solid #e7ddcd;
   border-radius: 18px;
 }
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-telefone,
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-nome {
+.custom-css-chat-entrada-telefone,
+.custom-css-chat-entrada-nome {
   color: #0f1849;
 }
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-telefone input,
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-nome input {
+.custom-css-chat-entrada-telefone input,
+.custom-css-chat-entrada-nome input {
   background: #f9f2e8;
   color: #0f1849;
   border: 1px solid #e7ddcd;
   border-radius: 14px;
 }
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-telefone input[aria-invalid="true"],
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-nome input[aria-invalid="true"] {
+.custom-css-chat-entrada-telefone input[aria-invalid="true"],
+.custom-css-chat-entrada-nome input[aria-invalid="true"] {
   border-color: #e5484d;
 }
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-consentimento {
+.custom-css-chat-entrada-consentimento {
   color: #5a6a87;
   font-size: 13px;
 }
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-enviar {
+.custom-css-chat-entrada-enviar {
   background: #2c67ea;
   color: #ffffff;
   min-height: 54px;
   border-radius: 16px;
   font-weight: 800;
 }
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-continuar,
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-entrada-comecar-nova {
+.custom-css-chat-entrada-continuar,
+.custom-css-chat-entrada-comecar-nova {
   color: #2c67ea;
   min-height: 44px;
   border-radius: 16px;
   font-weight: 700;
 }
-/* CMV-FIM */
-
-/* CMV-INICIO app-motorista: carregando */
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-loading {
-  background: #f9f2e8;
-  color: #0f1849;
-}
-.custom-css-chat-app[data-canal-estado] .custom-css-chat-loading-bar {
-  background: #2c67ea;
+.custom-css-chat-screen:has(.custom-css-chat-entrada) {
+  background: #f9f2e8 !important;
 }
 /* CMV-FIM */
