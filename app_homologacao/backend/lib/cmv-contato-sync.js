@@ -98,8 +98,11 @@ async function dispararAlertas(motivos, saude, { rpc, enviar, leaseToken, destin
 /**
  * Um ciclo completo. `estado.avisouDesligado` evita repetir o log de cliente desligado a cada tick.
  */
+// Um token por processo: o lease de controle é retomado pelo mesmo dono a cada tick (revisão adversarial A1).
+const TOKEN_PROCESSO = crypto.randomUUID();
+
 async function executarCiclo({
-  rpc = rpcPadrao, cliente = clienteCmv(), dormir = dormirPadrao, leaseToken = crypto.randomUUID(),
+  rpc = rpcPadrao, cliente = clienteCmv(), dormir = dormirPadrao, leaseToken = TOKEN_PROCESSO,
   agora = Date.now(), env = process.env, enviar = enviarEmail, log = console, estado = {},
 } = {}) {
   if (!cliente.ativo()) {
@@ -137,7 +140,7 @@ async function executarCiclo({
         falhas += 1; // uma conta com problema (ex.: registrar falhou) não para o lote; o lease dela vence sozinho
       }
     }
-    if (linhas.length < LOTE) break;
+    if (linhas.length === 0) break; // lote parcial não é fila vazia: a RPC não devolve as inelegíveis que varreu (A2)
   }
 
   await rpc('hub_cmv_expurgar', {});

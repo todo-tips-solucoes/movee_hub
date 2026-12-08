@@ -100,7 +100,7 @@ test('50 linhas -> 2o lote no mesmo ciclo; pausa de 1000 ms entre contas', async
   const f = rpcFalso({ lotes: [lote, [linha({ conta_motorista_id: 99, contato_ref: 'x' })]], saude: SAUDE0 });
   const p = semPausa();
   const r = await executarCiclo({ rpc: f.rpc, cliente: clienteFalso(), dormir: p.dormir, log: espiaoLog() });
-  assert.equal(f.n('hub_cmv_contato_reivindicar'), 2);
+  assert.equal(f.n('hub_cmv_contato_reivindicar'), 3); // o 3o devolve vazio e encerra (A2: lote parcial não encerra o ciclo)
   assert.equal(r.processadas, 51);
   assert.equal(p.p.length, 50);
   assert.ok(p.p.every((ms) => ms === 1000));

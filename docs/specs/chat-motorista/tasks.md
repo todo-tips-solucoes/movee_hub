@@ -247,8 +247,8 @@ Ref: spec US4, FR-008; plan §CSS (mapa protótipo → âncora); `CSSDOC/referen
 
 ### 9.4 Revisão adversarial independente antes do PR `[C]`
 
-- [ ] 9.4.1 Revisor independente (subagente sem acesso a esta conversa, só ao diff `main...HEAD`, à spec e aos contratos) julga pelos 4 pilares + rito 1b; cada achado **medido** antes de aceitar (procede / não procede / dívida declarada), com a medição em `EV/revisao.md`. Achado procedente que fira um pilar bloqueia o PR: corrigir, repetir 9.1–9.3 do que foi tocado.
-- [ ] 9.4.2 Rascunho do corpo do PR em `EV/pr.md`: o que muda, riscos aceitos (spec §Riscos), verificação com números, fora do escopo, D1–D4 e o que a FASE 1 reverteu. Sem abrir PR (autorização por etapa).
+- [x] 9.4.1 Revisor independente (subagente sem acesso a esta conversa, só ao diff `main...HEAD`, à spec e aos contratos) julga pelos 4 pilares + rito 1b; cada achado **medido** antes de aceitar (procede / não procede / dívida declarada), com a medição em `EV/revisao.md`. Achado procedente que fira um pilar bloqueia o PR: corrigir, repetir 9.1–9.3 do que foi tocado.
+- [x] 9.4.2 Rascunho do corpo do PR em `EV/pr.md`: o que muda, riscos aceitos (spec §Riscos), verificação com números, fora do escopo, D1–D4 e o que a FASE 1 reverteu. Sem abrir PR (autorização por etapa).
 
 ---
 
