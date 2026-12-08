@@ -13,12 +13,22 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { hubPostgrestRequest } = require('../lib/hub-postgrest');
-const { assinaturaConfere, variantesTelefoneBR } = require('../lib/cmv-client');
+const { assinaturaConfere, variantesTelefoneBR, clienteCmv } = require('../lib/cmv-client');
+const { leitorSetores } = require('../lib/cmv-setores');
 
 const claimsWebhook = { cmvWebhook: true };
 const rpcPadrao = (nome, args) => hubPostgrestRequest(`rpc/${nome}`, 'POST', args, claimsWebhook);
 
-function criarRouterWebhook({ rpc = rpcPadrao, env = process.env, log = console } = {}) {
+// Id de ticket/setor do CMV: inteiro positivo seguro (nunca confia no tipo do corpo).
+// Aceita também a string só de dígitos ("175887"): o CMV varia o tipo entre versões do webhook.
+const idPositivo = (v) => {
+  const n = typeof v === 'string' && /^[0-9]{1,15}$/.test(v) ? Number(v) : v;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+
+function criarRouterWebhook({
+  rpc = rpcPadrao, env = process.env, log = console, cliente = clienteCmv(), setores = leitorSetores(cliente),
+} = {}) {
   const router = express.Router();
 
   // O HMAC é a defesa; o limite só protege CPU.
@@ -29,6 +39,23 @@ function criarRouterWebhook({ rpc = rpcPadrao, env = process.env, log = console 
     legacyHeaders: false,
     handler: (_req, res) => { res.status(429).json({ erro: 'LIMITE_EXCEDIDO' }); },
   });
+
+  async function nomesDosSetores() {
+    let t;
+    const lista = await Promise.race([setores.listar(), new Promise((r) => { t = setTimeout(r, 3000, []); })]).catch(() => []);
+    clearTimeout(t);
+    return Object.fromEntries(lista.map((s) => [s.id, s.nome]));
+  }
+
+  // Best-effort, DEPOIS da resposta 200: o encerrado fica sem setor [M] e o menu pode voltar na retomada.
+  async function refixarSetor(ticketId) {
+    try {
+      const conv = await rpc('hub_chat_conversa_por_ticket', { p_ticket_id: ticketId });
+      if (conv && idPositivo(conv.setorId)) await cliente.fixarSetorTicket(ticketId, conv.setorId);
+    } catch {
+      log.warn('[cmv-webhook] refixar=falhou');
+    }
+  }
 
   router.post('/', limite, express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
     const chave = env.CMV_EMPRESA_TOKEN;
@@ -44,12 +71,18 @@ function criarRouterWebhook({ rpc = rpcPadrao, env = process.env, log = console 
     let eventoId;
     let push = false;
     let telefones = [];
+    let chamadoId = null;
+    let reabriu = false;
     try {
       const j = JSON.parse(bruto.toString('utf8'));
       const m = j && j.mensagem;
       eventoId = typeof j?.eventoId === 'string' && j.eventoId.length >= 1 && j.eventoId.length <= 100 ? j.eventoId : null;
       telefones = variantesTelefoneBR(j?.sender);
-      push = j?.fromMe === true && !!m && typeof m === 'object' && !Array.isArray(m) && m.userId != null && telefones.length > 0;
+      chamadoId = idPositivo(j?.chamadoId);
+      // reabertura de um ticket (volta do contato); o aviso da nossa própria troca de setor vem com origem "api"
+      reabriu = chamadoId !== null && (j?.ticketData?.reabertura === true || j?.reabertura === true) && j?.origemDoEvento !== 'api';
+      push = j?.fromMe === true && !!m && typeof m === 'object' && !Array.isArray(m) && m.userId != null
+        && (telefones.length > 0 || chamadoId !== null);
     } catch {
       return res.status(400).json({ erro: 'JSON_INVALIDO' });
     }
@@ -57,14 +90,20 @@ function criarRouterWebhook({ rpc = rpcPadrao, env = process.env, log = console 
     let resultado = 'ignorado';
     if (eventoId) {
       try {
-        resultado = await rpc('hub_cmv_webhook_registrar', { p_evento_id: eventoId, p_telefones: telefones, p_push: push });
+        // nomes dos setores só para o título do push; o cache de 60 s não pode atrasar nem derrubar o webhook
+        const nomes = push && chamadoId !== null ? await nomesDosSetores() : null;
+        resultado = await rpc('hub_cmv_webhook_registrar', {
+          p_evento_id: eventoId, p_telefones: telefones, p_push: push, p_chamado_id: chamadoId, p_setores: nomes,
+        });
       } catch {
         log.warn('[cmv-webhook] resultado=erro');
         return res.status(500).json({ erro: 'ERRO_SERVIDOR' });
       }
     }
     log.info(`[cmv-webhook] resultado=${resultado}`);
-    return res.status(200).json({ resultado });
+    res.status(200).json({ resultado });
+    if (reabriu && resultado !== 'repetido') refixarSetor(chamadoId);
+    return undefined;
   });
 
   return router;

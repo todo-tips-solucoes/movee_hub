@@ -39,6 +39,7 @@ const {
 const { validarContaBancaria } = require('../lib/adiantamento-conta');
 const bancosFixture = require('../lib/fixtures/bancos-compe.json');
 const { buscarBancos } = require('../lib/bancos-busca');
+const { linkPermitidoOuNulo } = require('../lib/notificacao-link');
 
 const router = express.Router();
 
@@ -744,20 +745,7 @@ router.get('/bancos', (req, res) => {
 
 const CATEGORIAS_NOTIFICACAO = new Set(['adiantamento', 'pagamento', 'conta_bancaria', 'sistema', 'aviso']);
 
-// 5.4.4 (defesa em profundidade): "NotificacaoMotorista".link já tem CHECK na
-// allowlist no banco (0068) — esta é uma SEGUNDA barreira, no Node, antes de
-// repassar o valor ao cliente. Nunca confia cegamente no que a RPC devolveu;
-// um `link` fora da lista (dado antigo, RPC futura com bug) sai como `null`
-// em vez de vazar um valor não esperado para o app navegar.
-const LINK_ALLOWLIST_FIXO = new Set(['/adiantamento', '/conta-bancaria', '/repasse', '/chat']);
-const LINK_ALLOWLIST_REGEX = [/^\/adiantamento\/\d+$/, /^\/avisos\/\d+$/, /^\/campanhas\/\d+$/];
-
-function linkPermitidoOuNulo(link) {
-  if (typeof link !== 'string' || !link) return null;
-  if (LINK_ALLOWLIST_FIXO.has(link)) return link;
-  if (LINK_ALLOWLIST_REGEX.some((re) => re.test(link))) return link;
-  return null;
-}
+// 5.4.4 (defesa em profundidade): allowlist única em lib/notificacao-link.js (2ª barreira depois do CHECK do banco).
 
 function mapNotificacao(row) {
   return {

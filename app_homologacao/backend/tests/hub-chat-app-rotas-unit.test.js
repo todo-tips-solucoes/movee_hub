@@ -25,12 +25,14 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const { criarRouterChatApp } = require('../routes/hub-chat-app.js');
 const { CmvErro } = require('../lib/cmv-client');
+const { criarLeitorSetores } = require('../lib/cmv-setores');
 Module._load = originalLoad;
 
 const SAUDE = {
   pendentes: 1, comErro: 0, semTelefone: 2, cpfPendente: 3, sincronizados: 4, pedidoMaisAntigoEm: null,
   webhookUltimoEm: null, pushSemVinculo: 0, pushAmbiguo: 0, alertaErroEm: null, alertaErroQtd: 0, alertaWebhookEm: null,
 };
+let forcados = [];
 let ordem; let ativo; let setoresCmv; let erroListar; let erroAtualizar; let cfg; let grupoOk;
 const cliente = {
   ativo: () => ativo,
@@ -50,15 +52,18 @@ before(async () => {
   const app = express();
   app.use(express.json());
   app.use(cookieParser());
+  // ttl 0: sem cache entre os testes (o cache de 60 s é coberto em hub-cmv-setores-unit); registra quem pediu leitura fresca
+  const leitor = criarLeitorSetores(cliente, { ttlMs: 0 });
+  const setores = { listar: (o) => { forcados.push(!!(o && o.forcar)); return leitor.listar(o); } };
   app.use('/api/v1/hub/chat-app', criarRouterChatApp({
-    cliente, rpc, auditar, limiteEscrita: (_q, _r, n) => n(), mesmoGrupoQue: async () => grupoOk,
+    cliente, setores, rpc, auditar, limiteEscrita: (_q, _r, n) => n(), mesmoGrupoQue: async () => grupoOk,
   }));
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
   baseUrl = `http://127.0.0.1:${server.address().port}/api/v1/hub/chat-app`;
 });
 after(() => server.close());
 beforeEach(() => {
-  ordem = []; ativo = true; erroListar = null; erroAtualizar = null; grupoOk = true;
+  ordem = []; forcados = []; ativo = true; erroListar = null; erroAtualizar = null; grupoOk = true;
   permissoes = new Set(['chat_app.configurar']); modulos = new Set(['chat_app']);
   setoresCmv = [{ id: 3, nome: 'Cadastro' }, { id: 16, nome: 'Financeiro' }];
   cfg = { setorIds: [3], saudacao: 'Olá', gravadoEm: '2026-12-07T18:00:00Z' };
@@ -119,7 +124,8 @@ test('PUT feliz: CMV → salvar → auditar, nessa ordem, e responde como o GET'
   assert.equal(r.status, 200);
   const marcos = ordem.map((o) => (Array.isArray(o) ? o[0] : o));
   assert.deepEqual(marcos.slice(0, 4), ['listar', 'atualizar', 'hub_chat_app_config_salvar', 'auditar']);
-  assert.deepEqual(ordem[1][1], { setorIds: [16, 3], saudacao: 'Oi' });
+  // sem menu, nunca: a conexão do CMV recebe SÓ o setor de entrada (o primeiro); o hub grava a lista inteira
+  assert.deepEqual(ordem[1][1], { setorIds: [16], saudacao: 'Oi' });
   const aud = ordem[3][1];
   assert.equal(aud.acao, 'chat_app.setores');
   assert.equal(aud.idEmpresa, 6);
@@ -172,4 +178,12 @@ test('sem permissão ou fora do grupo Movee → 403 nas duas rotas', async () =>
   const r = await chamar('PUT', { setorIds: [3], saudacao: 'x' });
   assert.deepEqual([r.status, r.body.erro], [403, 'FORA_DO_GRUPO_MOVEE']);
   assert.equal(ordem.length, 0);
+});
+
+test('PUT confere os setores contra o CMV VIVO (forcar), o GET pode usar o cache', async () => {
+  await chamar('GET');
+  assert.deepEqual(forcados, [false]);
+  forcados = [];
+  await chamar('PUT', { setorIds: [3], saudacao: 'oi' });
+  assert.equal(forcados[0], true); // a validação; a resposta final relê do cache
 });

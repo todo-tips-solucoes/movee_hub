@@ -17,6 +17,13 @@ class CmvErro extends Error {
   }
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REF_C = /^[0-9A-Za-z_-]{1,64}$/;
+const REF_H = /^[0-9A-Za-z]{16,64}$/;
+
+// Página do Chat Externo. Fixa (não env): o app só aceita ESTE host/caminho (frontend_motorista/lib/chat-externo.ts).
+const PAGINA_CANAL = 'https://app.chatmasterveloz.com/chat/index.html';
+
 // --- funções puras -----------------------------------------------------------------------------
 
 function extrairLista(corpo) {
@@ -78,6 +85,18 @@ function variantesTelefoneBR(s) {
   return [];
 }
 
+/** Telefone do cadastro (55+DDD+número) → DDD+número sem o 55; fora do padrão → semTelefone (D3). */
+function telefoneParaEntrada(tel) {
+  const d = String(tel ?? '').replace(/\D/g, '');
+  return /^55\d{10,11}$/.test(d) ? { telefone: d.slice(2), semTelefone: false } : { telefone: '', semTelefone: true };
+}
+
+/** URL do canal para o app (o `h` é credencial: só para o dono da conversa). `api` = base da API, como a página lê. */
+function montarUrlCanal(c, h, apiBase) {
+  const q = new URLSearchParams({ c, h, api: String(apiBase).replace(/\/+$/, '') });
+  return `${PAGINA_CANAL}?${q}`;
+}
+
 /** HMAC do webhook (F13): tamanho diferente compara contra o próprio esperado e recusa, sem atalho. */
 function assinaturaConfere(corpoBuffer, cabecalho, chave) {
   if (!chave) return false;
@@ -92,7 +111,14 @@ function assinaturaConfere(corpoBuffer, cabecalho, chave) {
 
 // --- cliente -----------------------------------------------------------------------------------
 
-function classificar(status) {
+// 429 do CMV: `retryAfter` (segundos, 1..60) vem de retry-after/ratelimit-reset; sem cabeçalho legível, 30.
+function segundosDeEspera(headers) {
+  const n = Number(headers?.get?.('retry-after') ?? headers?.get?.('ratelimit-reset'));
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.ceil(n), 60) : 30;
+}
+
+function classificar(status, headers) {
+  if (status === 429) return Object.assign(new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 429), { retryAfter: segundosDeEspera(headers) });
   if (status === 401 || status === 403) return new CmvErro('indisponivel', 'CREDENCIAL_RECUSADA', status);
   if (status === 429 || status >= 500) return new CmvErro('indisponivel', 'CMV_INDISPONIVEL', status);
   return new CmvErro('negocio', 'CMV_RECUSOU', status);
@@ -102,6 +128,7 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
   const base = String(env.CMV_API_BASE_URL || '').replace(/\/+$/, '');
   const token = env.CMV_CHAT_TOKEN || '';
   const timeoutMs = Number(env.CMV_TIMEOUT_MS) > 0 ? Number(env.CMV_TIMEOUT_MS) : 10000;
+  const entrada = env.CMV_CHAT_ENTRADA || '';
   const httpsOk = /^https:\/\//i.test(base); // guarda:G-HTTPS
   const ligado = httpsOk && !!token;
   if (base && !httpsOk) log.warn('[cmv] integração desligada: base_url_sem_https');
@@ -116,12 +143,13 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
 
   const headers = () => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
 
-  async function chamar(operacao, metodo, caminho, corpo, { lerCorpo = false, aceita404 = false } = {}) {
+  // `publica`: rotas da página do Chat Externo (sem Authorization — o token da conexão não sai para elas).
+  async function chamar(operacao, metodo, caminho, corpo, { lerCorpo = false, aceita404 = false, publica = false } = {}) {
     let res;
     try {
       res = await fetchImpl(base + caminho, {
         method: metodo,
-        headers: headers(),
+        headers: publica ? { 'Content-Type': 'application/json' } : headers(),
         body: corpo === undefined ? undefined : JSON.stringify(corpo),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -135,7 +163,7 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       } catch {
         /* nada */
       }
-      return falhar(operacao, classificar(res.status));
+      return falhar(operacao, classificar(res.status, res.headers));
     }
     if (!lerCorpo) {
       try {
@@ -214,6 +242,49 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
     async atualizarContato({ id, nome, numero, cpf }) {
       await chamar('atualizarContato', 'POST', '/api/contact/update', comCpf({ id, name: nome, number: numero }, cpf));
     },
+
+    urlCanal: (c, h) => montarUrlCanal(c, h, base),
+
+    // ponytail/Degrau 0: ÚNICO ponto que usa a rota PÚBLICA da página do Chat Externo (a mesma que o formulário
+    // chama; sem autenticação, com limitador por origem). ponytail: teto do CMV = 5 entradas/janela POR IP e todo o
+    // backend sai de um IP só; estourou → CmvErro 429 (rota devolve 429 CMV_OCUPADO). Upgrade: Degrau 1 (rota autenticada)
+    // ou liberar o IP do backend no CMV. Será trocada pela rota autenticada pelo Token da
+    // Conexão (Degrau 1, pedido ao CMV) sem tocar nos chamadores. `telefone` = o do cadastro (com 55).
+    async abrirConversaCanal({ telefone, nome }) {
+      if (!UUID.test(entrada)) return falhar('abrirConversaCanal', new CmvErro('indisponivel', 'CMV_ENTRADA_AUSENTE', 0));
+      const t = telefoneParaEntrada(telefone);
+      const corpo = await chamar(
+        'abrirConversaCanal', 'POST', `/external-chat-entrada/${entrada}/conversa`,
+        { ddi: '55', telefone: t.telefone, semTelefone: t.semTelefone, nome, aceite: true, website: '' },
+        { lerCorpo: true, publica: true },
+      );
+      const c = String(corpo?.c ?? '');
+      const h = typeof corpo?.h === 'string' ? corpo.h : '';
+      if (!corpo || corpo.success === false || !REF_C.test(c) || !REF_H.test(h)) {
+        return falhar('abrirConversaCanal', new CmvErro('negocio', 'CANAL_SEM_CONVERSA', 0));
+      }
+      return { c, h };
+    },
+
+    /** → { ticketId:number|null, status, closed } ou null se o canal não existe (404). O `h` nunca vai a log. */
+    async lerConfigCanal(c, h) {
+      if (!REF_C.test(String(c)) || !REF_H.test(String(h))) throw new CmvErro('negocio', 'CANAL_INVALIDO', 0);
+      const corpo = await chamar('lerConfigCanal', 'GET', `/external-chat-canal/${c}/${h}/config`, undefined, {
+        lerCorpo: true, publica: true, aceita404: true,
+      });
+      if (!corpo || typeof corpo !== 'object') return null;
+      const id = Number(corpo.ticketId);
+      return {
+        ticketId: Number.isSafeInteger(id) && id > 0 ? id : null,
+        status: typeof corpo.status === 'string' ? corpo.status : null,
+        closed: corpo.closed === true,
+      };
+    },
+
+    // Só ticketId e queueId (o resto do ticket não muda); avisa o webhook com origemDoEvento "api".
+    async fixarSetorTicket(ticketId, queueId) {
+      await chamar('fixarSetorTicket', 'POST', '/api/tickets/updateAPI', { ticketId: String(ticketId), queueId: String(queueId) });
+    },
   };
 }
 
@@ -234,4 +305,6 @@ module.exports = {
   montarNomeContato,
   variantesTelefoneBR,
   assinaturaConfere,
+  telefoneParaEntrada,
+  montarUrlCanal,
 };

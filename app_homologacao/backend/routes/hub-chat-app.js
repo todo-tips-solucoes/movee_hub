@@ -17,6 +17,7 @@ const { hubPostgrestRequest } = require('../lib/hub-postgrest');
 const { registrarAuditoria } = require('../lib/hub-auditoria');
 const { criarRota } = require('../lib/hub-rota');
 const { clienteCmv, CmvErro } = require('../lib/cmv-client');
+const { leitorSetores } = require('../lib/cmv-setores');
 
 const PERMISSAO = 'chat_app.configurar';
 const CAMPOS_SAUDE = [
@@ -50,7 +51,7 @@ function validarCorpo(corpo) {
 }
 
 function criarRouterChatApp({
-  cliente = clienteCmv(), rpc = rpcPadrao, auditar = registrarAuditoria, limiteEscrita = limitePadrao, mesmoGrupoQue = null,
+  cliente = clienteCmv(), setores: leitor = leitorSetores(cliente), rpc = rpcPadrao, auditar = registrarAuditoria, limiteEscrita = limitePadrao, mesmoGrupoQue = null,
 } = {}) {
   const router = express.Router();
   const { rota } = criarRota({ modulo: 'chat_app', limiteEscrita, exigirGrupoMovee: true, mesmoGrupoQue });
@@ -64,7 +65,7 @@ function criarRouterChatApp({
     let cmvDisponivel = true;
     let lista = [];
     try {
-      lista = await cliente.listarSetores();
+      lista = await leitor.listar();
     } catch (e) {
       if (!(e instanceof CmvErro)) throw e;
       cmvDisponivel = false;
@@ -96,7 +97,7 @@ function criarRouterChatApp({
 
     let atuais;
     try {
-      atuais = await cliente.listarSetores();
+      atuais = await leitor.listar({ forcar: true }); // G-SETOR confere contra o CMV vivo
     } catch (e) {
       if (e instanceof CmvErro) return res.status(503).json({ erro: 'CMV_INDISPONIVEL' });
       throw e;
@@ -107,7 +108,10 @@ function criarRouterChatApp({
     }
 
     try {
-      await cliente.atualizarConexao(corpo);
+      // Setor de entrada = o PRIMEIRO da lista. O CMV só monta menu de saudação com 2+ setores na conexão (também na
+      // reabertura do ticket): com um só, a conversa vai direto para ele e o app/webhook fixam o setor escolhido.
+      // O hub guarda a lista completa (é ela que o app lista).
+      await cliente.atualizarConexao({ setorIds: corpo.setorIds.slice(0, 1), saudacao: corpo.saudacao });
     } catch (e) {
       if (!(e instanceof CmvErro)) throw e;
       return e.tipo === 'negocio'

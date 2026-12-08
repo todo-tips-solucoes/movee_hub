@@ -4,6 +4,8 @@
 # Stack EFEMERO (hub-test-*), aplica TODAS as migrations e exercita as RPCs como o PostgREST as chamaria
 # (SET ROLE authenticated + claims). Stub nao ve gatilho: tudo aqui e Postgres de verdade. Nao toca producao.
 #
+# 0138 (conversa por setor): ver o bloco "0138" no fim — unique, lock (corrida real, 8 sessoes), elegibilidade, RLS sem
+# grant, hash so ao dono, webhook por chamadoId (nao lidas, cooldown por conversa, fallback por telefone), allowlist do link.
 # Cobre: idempotencia da 0136 · fila de contatos (gatilhos, carga, reivindicar, lease, registrar, backoff, erro) ·
 # CPF so com a claim do worker · webhook (claim, dedupe, push, cooldown, ambiguo, sem vinculo) · config de setores.
 #
@@ -12,6 +14,12 @@
 #   CHAT_NEG=claim_webhook -> G-WEBHOOK-CLAIM: webhook_registrar sem a checagem da claim
 #   CHAT_NEG=idemp         -> G-IDEMP-WEBHOOK: dedupe do eventoId removido (sempre "inseriu")
 #   CHAT_NEG=grupo         -> G-GRUPO: reivindicar sem o filtro de grupo Movee
+#   (0138)
+#   CHAT_NEG=setor         -> abrir conversa sem conferir o setor contra a config (SETOR_NAO_PERMITIDO)
+#   CHAT_NEG=elegivel      -> elegibilidade sem o grupo Movee
+#   CHAT_NEG=setor_retirado -> abrir exige o setor na config MESMO com conversa ja existente (regressao do item 3)
+#   CHAT_NEG=fixado        -> _fixado nao grava setor_fixado (a fixacao pendente nunca fecha: re-fixa para sempre)
+#   CHAT_NEG=lock          -> abrir sem o advisory lock (janela de 0,5 s): 2 abas abrem 2 conversas
 # CHAT_REUSE=<projeto compose ja no ar e migrado> reaproveita o stack (so para desenvolver o driver).
 # Uso: infra/hub/testes/hub-chat-motorista-db.sh
 # =============================================================================
@@ -39,6 +47,7 @@ if [ -z "${CHAT_REUSE:-}" ]; then
   "$HUB_DIR/scripts/migrate.sh" -f "$COMPOSE" -p "$PROJECT" -e "$ENV_FILE" >"$TMP/migrate.log" 2>&1 \
     || { echo "FAIL: migrate"; tail -30 "$TMP/migrate.log"; exit 1; }
   grep -q "0136_chat_motorista.sql" "$TMP/migrate.log" || { echo "FAIL: 0136 nao aplicada"; exit 1; }
+  grep -q "0138_chat_motorista_conversa_por_setor.sql" "$TMP/migrate.log" || { echo "FAIL: 0138 nao aplicada"; exit 1; }
 fi
 
 psql_t() { dc exec -T db psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" "$@"; }
@@ -121,17 +130,26 @@ L2='22222222-2222-2222-2222-222222222222'
 A=91000000000001; B=91000000000002; C=91000000000003; D=91000000000004; E=91000000000005; F=91000000000006; G=91000000000007; H=91000000000008
 
 # ============================ 2.4.2 idempotencia ============================
+# a serie e reaplicada EM ORDEM (a 0138 troca a assinatura do webhook e o CHECK do link recriados pela 0136)
 psql_t -q -f - < "$HUB_DIR/migrations/0136_chat_motorista.sql" >"$TMP/reapply.log" 2>&1
-check "idempotencia: 0136 aplicada de novo sem erro" "$(grep -c 'ERROR' "$TMP/reapply.log")" "0"
+psql_t -q -f - < "$HUB_DIR/migrations/0138_chat_motorista_conversa_por_setor.sql" >>"$TMP/reapply.log" 2>&1
+check "idempotencia: 0136 e 0138 aplicadas de novo, em ordem, sem erro" "$(grep -c 'ERROR' "$TMP/reapply.log")" "0"
+check "idempotencia: SchemaMigration tem 1 linha da 0138" "$(own "SELECT count(*) FROM \"SchemaMigration\" WHERE nome LIKE '0138%'")" "1"
+check "0138: so UMA assinatura de hub_cmv_webhook_registrar (a de 3 argumentos saiu)" "$(own "SELECT count(*) FROM pg_proc WHERE proname='hub_cmv_webhook_registrar'")" "1"
 check "idempotencia: SchemaMigration tem 1 linha da 0136" "$(own "SELECT count(*) FROM \"SchemaMigration\" WHERE nome LIKE '0136%'")" "1"
 check "seed: ChatAppConfig e CmvSyncControle com 1 linha" "$(own "SELECT (SELECT count(*) FROM \"ChatAppConfig\")||'|'||(SELECT count(*) FROM \"CmvSyncControle\")")" "1|1"
 
 # controles negativos entram DEPOIS da reaplicacao da 0136 (que restauraria o corpo original)
 case "${CHAT_NEG:-}" in
   claim_cpf)     neg 'hub_cmv_contato_reivindicar(uuid,integer)' '/G-CPF-CLAIM/s/IF NOT hub_jwt_cmv_sync_worker()/IF false/' 'IF NOT hub_jwt_cmv_sync_worker';;
-  claim_webhook) neg 'hub_cmv_webhook_registrar(text,text[],boolean)' '/G-WEBHOOK-CLAIM/s/IF NOT hub_jwt_cmv_webhook()/IF false/' 'IF NOT hub_jwt_cmv_webhook';;
-  idemp)         neg 'hub_cmv_webhook_registrar(text,text[],boolean)' '/G-IDEMP-WEBHOOK/s/ON CONFLICT DO NOTHING/ON CONFLICT (evento_id) DO UPDATE SET recebido_em = now()/' 'ON CONFLICT DO NOTHING; -- guarda:G-IDEMP';;
+  claim_webhook) neg 'hub_cmv_webhook_registrar(text,text[],boolean,bigint,jsonb)' '/G-WEBHOOK-CLAIM/s/IF NOT hub_jwt_cmv_webhook()/IF false/' 'IF NOT hub_jwt_cmv_webhook';;
+  idemp)         neg 'hub_cmv_webhook_registrar(text,text[],boolean,bigint,jsonb)' '/G-IDEMP-WEBHOOK/s/ON CONFLICT DO NOTHING/ON CONFLICT (evento_id) DO UPDATE SET recebido_em = now()/' 'ON CONFLICT DO NOTHING; -- guarda:G-IDEMP';;
   grupo)         neg 'hub_cmv_contato_reivindicar(uuid,integer)' '/G-GRUPO/s/IF NOT hub_cnpj_do_grupo_movee(r.cnpj_prestador)/IF false/' 'IF NOT hub_cnpj_do_grupo_movee';;
+  setor)         neg 'hub_chat_conversa_abrir(integer)' 's/NOT EXISTS (SELECT 1 FROM "ChatAppConfig" c WHERE c.id = 1 AND p_setor_id = ANY (c.setor_ids))/false/' 'p_setor_id = ANY';;
+  setor_retirado) neg 'hub_chat_conversa_abrir(integer)' 's/p_setor_id <= 0 THEN/p_setor_id <= 0 OR NOT EXISTS (SELECT 1 FROM "ChatAppConfig" c WHERE c.id = 1 AND p_setor_id = ANY (c.setor_ids)) THEN/' 'p_setor_id <= 0 THEN';;
+  fixado)        neg 'hub_chat_conversa_fixado(integer,bigint)' 's/setor_fixado = true/setor_fixado = false/' 'setor_fixado = true';;
+  elegivel)      neg 'hub_chat_motorista_conta_elegivel()' 's/AND hub_cnpj_do_grupo_movee(cm.cnpj_prestador)/AND true/' 'hub_cnpj_do_grupo_movee';;
+  lock)          neg 'hub_chat_conversa_abrir(integer)' 's/^\( *\)PERFORM pg_advisory_xact_lock.*/\1PERFORM pg_sleep(0.5);/' 'pg_advisory_xact_lock';;
 esac
 
 # ============================ 2.4.3 fila ============================
@@ -263,6 +281,120 @@ check "config: ler devolve o gravado com gravado_em e gravado_por" "$(as "$ADM" 
 check "config: 50 ids e 1000 chars passam (limites inclusivos)" "$(tok "$(as "$ADM" "SELECT hub_chat_app_config_salvar((SELECT array_agg(g) FROM generate_series(1,50) g), repeat('a',1000));")")" ""
 check "RBAC: modulo chat_app existe, so admin_entidade tem a permissao, ModuloEntidade nao semeado pela migration" "$(own "SELECT (SELECT count(*) FROM \"Modulo\" WHERE codigo='chat_app')||'|'||(SELECT string_agg(p.nome,',') FROM \"PapelPermissao\" pp JOIN \"Papel\" p ON p.id=pp.papel_id JOIN \"Permissao\" pe ON pe.id=pp.permissao_id WHERE pe.codigo='chat_app.configurar')||'|'||(SELECT count(*) FROM \"ModuloEntidade\" me JOIN \"Modulo\" m ON m.id=me.modulo_id WHERE m.codigo='chat_app' AND me.empresa_id<>9101)")" "1|admin_entidade|0"
 check "GRANT: EXECUTE so nas 8 funcoes do contrato; enfileirar e carga_inicial sem GRANT; PUBLIC sem nada" "$(own "SELECT count(*) FILTER (WHERE has_function_privilege('authenticated', p.oid, 'EXECUTE'))||'|'||count(*) FILTER (WHERE has_function_privilege('public', p.oid, 'EXECUTE')) FROM pg_proc p WHERE p.proname IN ('hub_cmv_contato_enfileirar','hub_cmv_contato_reivindicar','hub_cmv_contato_registrar','hub_cmv_contato_carga_inicial','hub_cmv_saude','hub_cmv_alerta_registrar','hub_cmv_expurgar','hub_cmv_webhook_registrar','hub_chat_app_config','hub_chat_app_config_salvar')")" "8|0"
+
+# ============================ 0138: conversa por setor ============================
+MOTC='{"motorista_cnpj":"91000000000003","escopo":[]}'   # C: empresa 9102, fora do grupo Movee
+MOTE='{"motorista_cnpj":"91000000000005","escopo":[]}'   # E: conta inativa
+MOTF='{"motorista_cnpj":"91000000000006","escopo":[]}'   # F: elegivel (9101)
+H1='a1b2c3d4e5f60718293a4b5c6d7e8f90'; H2='b2c3d4e5f60718293a4b5c6d7e8f90a1'
+mot() { as "$MOT" "$1"; }
+conv() { own "SELECT $1 FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$(cid $2) AND setor_id=$3"; }
+own "UPDATE \"ChatAppConfig\" SET setor_ids = ARRAY[6,9] WHERE id = 1" >/dev/null
+own "DELETE FROM \"ChatMotoristaConversa\"" >/dev/null
+ENT_A="$(own "SELECT id FROM \"Entregador\" WHERE motorista_id=$(cid $A)")"
+as "$CARGA" "SELECT hub_entregador_documento_gravar($ENT_A, '52998224725', 'CARGA_INICIAL');" >/dev/null
+
+# --- elegibilidade (unica) ---
+# a empresa de C (9102) TEM o modulo ligado: so o filtro de grupo Movee pode barrar C (senao o controle negativo fica oco)
+own "INSERT INTO \"ModuloEntidade\" (modulo_id, empresa_id, ativo) SELECT m.id, 9102, true FROM \"Modulo\" m WHERE m.codigo = 'chat_app' ON CONFLICT DO NOTHING" >/dev/null
+check "elegivel: sem claim -> CHAT_INDISPONIVEL" "$(tok "$(as '{"escopo":[]}' 'SELECT hub_chat_motorista_setores();')")" "CHAT_INDISPONIVEL"
+check "elegivel: conta fora do grupo Movee (C), mesmo com o modulo ligado na empresa -> CHAT_INDISPONIVEL" "$(tok "$(as "$MOTC" 'SELECT hub_chat_motorista_setores();')")" "CHAT_INDISPONIVEL"
+check "elegivel: conta inativa (E) -> CHAT_INDISPONIVEL" "$(tok "$(as "$MOTE" 'SELECT hub_chat_motorista_setores();')")" "CHAT_INDISPONIVEL"
+check "elegivel: claim com CNPJ de 13 digitos (formato invalido) -> CHAT_INDISPONIVEL" "$(tok "$(as '{"motorista_cnpj":"9100000000000","escopo":[]}' 'SELECT hub_chat_motorista_setores();')")" "CHAT_INDISPONIVEL"
+check "elegivel: claim de webhook/worker NAO vale como motorista" "$(tok "$(wh 'SELECT hub_chat_motorista_setores();')")|$(tok "$(wk "SELECT hub_chat_conversa_abrir(6);")")" "CHAT_INDISPONIVEL|CHAT_INDISPONIVEL"
+own "UPDATE \"ModuloEntidade\" SET ativo=false WHERE empresa_id=9101 AND modulo_id=(SELECT id FROM \"Modulo\" WHERE codigo='chat_app')" >/dev/null
+check "elegivel: modulo chat_app desligado na empresa -> CHAT_INDISPONIVEL" "$(tok "$(mot 'SELECT hub_chat_motorista_setores();')")" "CHAT_INDISPONIVEL"
+own "UPDATE \"ModuloEntidade\" SET ativo=true WHERE empresa_id=9101 AND modulo_id=(SELECT id FROM \"Modulo\" WHERE codigo='chat_app')" >/dev/null
+check "setores: A elegivel recebe os setores configurados e nenhuma nao lida" "$(mot 'SELECT hub_chat_motorista_setores();' | jq -c '[.setorIds,.naoLidas]')" '[[6,9],{}]'
+
+# --- abrir / reservar / registrar ---
+check "abrir: setor fora da config -> SETOR_NAO_PERMITIDO (e nada gravado)" "$(tok "$(mot 'SELECT hub_chat_conversa_abrir(77);')")|$(own 'SELECT count(*) FROM "ChatMotoristaConversa"')" "SETOR_NAO_PERMITIDO|0"
+check "abrir: setor NULL -> SETOR_NAO_PERMITIDO" "$(tok "$(mot 'SELECT hub_chat_conversa_abrir(NULL);')")" "SETOR_NAO_PERMITIDO"
+R1="$(mot 'SELECT hub_chat_conversa_abrir(6);')"
+check "abrir: 1a vez -> reservada, com nome, telefone e CPF DA PROPRIA conta (para abrir no CMV)" "$(printf '%s' "$R1" | jq -c '[.estado,.nome,.telefone,.cpf]')" '["reservada","Ana Teste Nova","5541999990011","52998224725"]'
+check "abrir: 2a vez durante a reserva -> ocupada (sem 2a abertura)" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -r .estado)" "ocupada"
+check "abrir: outro setor da mesma conta e independente -> reservada" "$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado)" "reservada"
+own "UPDATE \"ChatMotoristaConversa\" SET reservado_ate = now() - interval '1 second' WHERE setor_id=9" >/dev/null
+check "abrir: reserva EXPIRADA e retomada por nova requisicao -> reservada" "$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado)" "reservada"
+check "registrar: h fora do formato -> CHECK" "$(tok "$(mot "SELECT hub_chat_conversa_registrar(6, '8', 'curto', 175887);")")" 'violates check constraint "chatmotoristaconversa_canal_h_chk"'
+check "registrar: sem reserva do setor -> RESERVA_PERDIDA" "$(tok "$(mot "SELECT hub_chat_conversa_registrar(7, '8', '$H1', 1);")")" "RESERVA_PERDIDA"
+mot "SELECT hub_chat_conversa_registrar(6, '8', '$H1', 175887);" >/dev/null
+check "registrar: grava canal e ticket e fecha a reserva" "$(conv "canal_h||'|'||ticket_id||'|'||(reservado_ate IS NULL)::text" $A 6)" "$H1|175887|true"
+check "registrar: de novo (reserva ja fechada) -> RESERVA_PERDIDA" "$(tok "$(mot "SELECT hub_chat_conversa_registrar(6, '8', '$H2', 175899);")")" "RESERVA_PERDIDA"
+check "registrar: mesmo ticket em OUTRO setor -> indice unico (duplicate key)" "$(mot "SELECT hub_chat_conversa_registrar(9, '8', '$H2', 175887);" | grep -c 'duplicate key')" "1"
+check "abrir: conversa pronta devolve c e h, sem tocar no CMV" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -c '[.estado,.c,.h]')" "[\"pronta\",\"8\",\"$H1\"]"
+mot "SELECT hub_chat_conversa_liberar(9);" >/dev/null
+check "liberar: apaga so a reserva pendente (a pronta do setor 6 fica)" "$(own "SELECT count(*) FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$(cid $A)")" "1"
+mot "SELECT hub_chat_conversa_liberar(6);" >/dev/null
+check "liberar: NAO apaga conversa pronta" "$(conv 'canal_h' $A 6)" "$H1"
+check "UNIQUE(conta, setor): INSERT duplicado direto -> duplicate key" "$(own "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id) VALUES ($(cid $A), 6)" 2>&1 | grep -c 'duplicate key')" "1"
+check "CHECK: conversa pela metade (c sem h) recusada" "$(own "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id, canal_c) VALUES ($(cid $A), 11, '8')" 2>&1 | grep -c 'chatmotoristaconversa_pronta_chk')" "1"
+check "CHECK: ticket sem canal recusado" "$(own "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id, ticket_id) VALUES ($(cid $A), 11, 999)" 2>&1 | grep -c 'chatmotoristaconversa_pronta_chk')" "1"
+
+# --- fixacao pendente (item 2): canal gravado SEM ticket; abrir devolve fixar=true ate _fixado ---
+check "abrir pronta ainda nao fixada -> fixar=true" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -c .fixar)" "true"
+check "fixado: sem canal no setor -> RESERVA_PERDIDA" "$(tok "$(mot 'SELECT hub_chat_conversa_fixado(7, 1);')")" "RESERVA_PERDIDA"
+mot "SELECT hub_chat_conversa_fixado(6, 175887);" >/dev/null
+check "fixado: grava setor_fixado e o abrir seguinte devolve fixar=false" "$(conv 'setor_fixado::text' $A 6)|$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -c .fixar)" "true|false"
+mot "SELECT hub_chat_conversa_abrir(9);" >/dev/null
+mot "SELECT hub_chat_conversa_registrar(9, '8', '$H2', NULL);" >/dev/null
+check "registrar sem ticket: canal gravado (nao se perde), ticket NULL, fixar=true no abrir" "$(conv "canal_h||'|'||(ticket_id IS NULL)::text" $A 9)|$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -c '[.estado,.fixar]')" "$H2|true|[\"pronta\",true]"
+own "DELETE FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$(cid $A) AND setor_id=9" >/dev/null
+
+# --- setor retirado da config (item 3): so a CRIACAO exige setor configurado ---
+own "UPDATE \"ChatAppConfig\" SET setor_ids = ARRAY[9] WHERE id = 1" >/dev/null
+check "setor retirado: conversa JA existente (6) segue abrindo" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -r .estado)" "pronta"
+check "setor retirado: setor sem conversa -> SETOR_NAO_PERMITIDO (criacao exige config)" "$(tok "$(mot 'SELECT hub_chat_conversa_abrir(7);')")" "SETOR_NAO_PERMITIDO"
+check "setor retirado: setores lista so os configurados" "$(mot 'SELECT hub_chat_motorista_setores();' | jq -c .setorIds)" "[9]"
+own "UPDATE \"ChatAppConfig\" SET setor_ids = ARRAY[6,9] WHERE id = 1" >/dev/null
+
+# --- corrida real: 8 sessoes simultaneas pedem a MESMA conversa nova (F x setor 9) ---
+for i in 1 2 3 4 5 6 7 8; do ( as "$MOTF" 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado > "$TMP/corrida.$i" ) & done
+wait
+check "lock: 8 abas simultaneas -> exatamente 1 reservada e 7 ocupadas (uma conversa so)" "$(cat "$TMP"/corrida.* | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}')" "ocupada=7 reservada=1 "
+check "lock: so 1 linha para (F, 9)" "$(conv 'count(*)' $F 9)" "1"
+
+# --- RLS / grants / hash ---
+check "RLS: SELECT direto em ChatMotoristaConversa como authenticated -> negado" "$(tok "$(as "$ADM" 'SELECT canal_h FROM "ChatMotoristaConversa";')")" "permission denied"
+check "RLS: INSERT/UPDATE/DELETE direto como authenticated -> negado" "$(tok "$(mot 'DELETE FROM "ChatMotoristaConversa";')")|$(tok "$(mot "UPDATE \"ChatMotoristaConversa\" SET nao_lidas=0;")")|$(tok "$(mot "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id) VALUES (1, 1);")")" "permission denied|permission denied|permission denied"
+check "RLS: tabela com RLS ligada e nenhuma policy" "$(own "SELECT relrowsecurity::text||'|'||(SELECT count(*) FROM pg_policy WHERE polrelid='\"ChatMotoristaConversa\"'::regclass) FROM pg_class WHERE oid='\"ChatMotoristaConversa\"'::regclass")" "true|0"
+check "hash: nenhuma VIEW referencia a tabela" "$(own "SELECT count(*) FROM information_schema.view_table_usage WHERE table_name='ChatMotoristaConversa'")" "0"
+check "hash: setores/webhook/por_ticket nunca devolvem canal_h" "$(mot 'SELECT hub_chat_motorista_setores();' | grep -c "$H1")|$(wh "SELECT hub_chat_conversa_por_ticket(175887);" | grep -c "$H1")" "0|0"
+check "GRANT: 6 RPCs novas + webhook com EXECUTE a authenticated; elegivel interna sem; PUBLIC sem nada" "$(own "SELECT count(*) FILTER (WHERE has_function_privilege('authenticated', p.oid, 'EXECUTE'))||'|'||count(*) FILTER (WHERE has_function_privilege('public', p.oid, 'EXECUTE')) FROM pg_proc p WHERE p.proname IN ('hub_chat_motorista_setores','hub_chat_conversa_abrir','hub_chat_conversa_registrar','hub_chat_conversa_liberar','hub_chat_conversa_fixado','hub_chat_conversa_por_ticket','hub_cmv_webhook_registrar')")|$(own "SELECT has_function_privilege('authenticated', 'hub_chat_motorista_conta_elegivel()', 'EXECUTE')::text")" "7|0|false"
+
+# --- webhook por chamadoId ---
+own "UPDATE \"ContaMotoristaCmv\" SET ultimo_push_em = NULL" >/dev/null
+mot "SELECT hub_chat_conversa_abrir(9);" >/dev/null   # A x 9: reserva nova
+mot "SELECT hub_chat_conversa_registrar(9, '8', '$H2', 175888);" >/dev/null
+SET_NOMES='{"6":"Financeiro","99":"Outro"}'
+NT0="$(own "SELECT count(*) FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A'")"
+last_n() { own "SELECT titulo||'|'||link FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A' ORDER BY id DESC LIMIT 1"; }
+check "webhook por ticket: sem claim -> PERMISSAO_NEGADA (assinatura nova)" "$(tok "$(as '{"escopo":[]}' "SELECT hub_cmv_webhook_registrar('evc-x', ARRAY[]::text[], true, 175887, NULL);")")" "PERMISSAO_NEGADA"
+check "webhook por ticket: conversa conhecida -> push, SEM depender de telefone" "$(wh "SELECT hub_cmv_webhook_registrar('evc-1', ARRAY[]::text[], true, 175887, '$SET_NOMES'::jsonb);")" "push"
+check "webhook por ticket: titulo '<Setor> respondeu' e link /chat?setor=6" "$(last_n)" "Financeiro respondeu|/chat?setor=6"
+check "webhook por ticket: nao_lidas=1 e ultimo_evento_em carimbado" "$(conv "nao_lidas||'|'||(ultimo_evento_em IS NOT NULL)::text" $A 6)" "1|true"
+check "webhook por ticket: 2a resposta em < 2 min -> cooldown, mas CONTA a nao lida" "$(wh "SELECT hub_cmv_webhook_registrar('evc-2', ARRAY[]::text[], true, 175887, '$SET_NOMES'::jsonb);")|$(conv 'nao_lidas' $A 6)" "cooldown|2"
+check "webhook por ticket: cooldown e POR CONVERSA (setor 9 dispara) e setor sem nome no mapa -> titulo generico" "$(wh "SELECT hub_cmv_webhook_registrar('evc-3', ARRAY[]::text[], true, 175888, '$SET_NOMES'::jsonb);")|$(last_n)" "push|Nova resposta no chat|/chat?setor=9"
+check "webhook por ticket: mesmo eventoId -> repetido e NAO conta de novo" "$(wh "SELECT hub_cmv_webhook_registrar('evc-3', ARRAY[]::text[], true, 175888, NULL);")|$(conv 'nao_lidas' $A 9)" "repetido|1"
+check "webhook por ticket: p_push=false -> registrado e nao_lidas intacta" "$(wh "SELECT hub_cmv_webhook_registrar('evc-4', ARRAY[]::text[], false, 175887, NULL);")|$(conv 'nao_lidas' $A 6)" "registrado|2"
+check "webhook por ticket: p_setores que nao e objeto -> titulo generico (sem erro)" "$(own "UPDATE \"ChatMotoristaConversa\" SET ultimo_push_em=NULL WHERE setor_id=6" >/dev/null; wh "SELECT hub_cmv_webhook_registrar('evc-5', ARRAY[]::text[], true, 175887, '[1,2]'::jsonb);")|$(last_n)" "push|Nova resposta no chat|/chat?setor=6"
+check "webhook por ticket: nome do setor com > 40 chars e truncado (titulo <= 60)" "$(own "UPDATE \"ChatMotoristaConversa\" SET ultimo_push_em=NULL WHERE setor_id=6" >/dev/null; wh "SELECT hub_cmv_webhook_registrar('evc-6', ARRAY[]::text[], true, 175887, jsonb_build_object('6', repeat('Z', 200)));" >/dev/null; own "SELECT char_length(titulo) FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A' ORDER BY id DESC LIMIT 1")" "50"
+check "setores do motorista: nao lidas por setor" "$(mot 'SELECT hub_chat_motorista_setores();' | jq -c .naoLidas)" '{"6":4,"9":1}'
+check "abrir conversa pronta ZERA as nao lidas so daquele setor" "$(mot 'SELECT hub_chat_conversa_abrir(6);' >/dev/null; mot 'SELECT hub_chat_motorista_setores();' | jq -c .naoLidas)" '{"9":1}'
+own "UPDATE \"ContaMotoristaCmv\" SET ultimo_push_em = NULL" >/dev/null
+check "fallback por telefone (ticket sem conversa): push com titulo e link antigos" "$(wh "SELECT hub_cmv_webhook_registrar('evc-7', ARRAY['5541999990011'], true, 999999, '$SET_NOMES'::jsonb);")|$(last_n)" "push|Nova resposta no chat|/chat"
+check "ticket sem conversa e sem telefone -> sem_vinculo" "$(wh "SELECT hub_cmv_webhook_registrar('evc-8', ARRAY[]::text[], true, 999999, NULL);")" "sem_vinculo"
+check "por_ticket: conhecido -> conta+setor; desconhecido -> null; sem claim -> PERMISSAO_NEGADA" "$(wh "SELECT hub_chat_conversa_por_ticket(175887);" | jq -c '.setorId')|$(wh "SELECT hub_chat_conversa_por_ticket(1);")|$(tok "$(mot 'SELECT hub_chat_conversa_por_ticket(175887);')")" "6||PERMISSAO_NEGADA"
+check "webhook por ticket: conversa de conta SEM Entregador ativo -> sem_vinculo (sem push)" "$(own "UPDATE \"Entregador\" SET ativo=false WHERE motorista_id=$(cid $A)" >/dev/null; wh "SELECT hub_cmv_webhook_registrar('evc-9', ARRAY[]::text[], true, 175887, NULL);")" "sem_vinculo"
+own "UPDATE \"Entregador\" SET ativo=true WHERE motorista_id=$(cid $A)" >/dev/null
+
+# --- allowlist do link ---
+NID2="$(own "SELECT id FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A' ORDER BY id DESC LIMIT 1")"
+LNK2() { tok "$(own "UPDATE \"NotificacaoMotorista\" SET link='$1' WHERE id=$NID2" 2>&1 || true)"; }
+check "link: /chat?setor=6 aceito" "$(LNK2 '/chat?setor=6')" ""
+for ruim in '/chat?setor=' '/chat?setor=x' '/chat?setor=1&a=2' '/chat?setor=1234567890' '/chat?outro=1' '/chat?setor=1#x' 'https://evil.example/chat?setor=1' '/chat/?setor=1'; do
+  check "link: '$ruim' recusado" "$(LNK2 "$ruim")" 'violates check constraint "notificacaomotorista_link_chk"'
+done
 
 echo "===================================================================="
 echo "CHAT-MOTORISTA-DB${CHAT_NEG:+ (controle negativo: $CHAT_NEG)}: PASS=$passes FAIL=$fails"

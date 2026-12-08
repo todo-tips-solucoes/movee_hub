@@ -1,3 +1,4 @@
+/* movee-chat-externo v4 */
 /*
  * Chat Externo — App Motorista (Movee). Aparencia da pagina publica do canal Chat Externo da conexao "App Motoristas".
  *
@@ -31,7 +32,7 @@
 .custom-css-chat-app[data-canal-estado] {
   background: #f9f2e8 !important;
   color: #0f1849 !important;
-  font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
 }
 /* CMV-FIM */
 
@@ -171,12 +172,50 @@
 }
 /* CMV-FIM */
 
-/* CMV-INICIO app-motorista: nova conversa */
+/* CMV-INICIO app-motorista: nova conversa (escondida: toda conversa nasce no hub, senao o motorista cria duplicata fora dele) */
 .custom-css-chat-app[data-canal-estado] .custom-css-chat-canal-nova-conversa {
-  background: transparent !important;
-  color: #2c67ea !important;
-  border: 1px solid #2c67ea !important;
-  border-radius: 999px !important;
+  display: none !important;
+}
+/* CMV-FIM */
+
+/* CMV-INICIO app-motorista: fundo da conversa */
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-conversation {
+  background: #f9f2e8 !important;
+}
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-messages,
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-history {
+  background-color: #f9f2e8 !important;
+  background-image: none !important;
+}
+/* CMV-FIM */
+
+/* CMV-INICIO app-motorista: microfone e envio de audio */
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-mic,
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-rec-send {
+  background: #2c67ea !important;
+  color: #ffffff !important;
+}
+/* CMV-FIM */
+
+/* CMV-INICIO app-motorista: avatares */
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-avatar,
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-sidebar-avatar,
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-list-avatar {
+  background-color: #2c67ea !important;
+  color: #ffffff !important;
+}
+/* CMV-FIM */
+
+/* CMV-INICIO app-motorista: topo da lista, campo e voltar */
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-sidebar-header {
+  background: #ffffff !important;
+  color: #0f1849 !important;
+  border-bottom: 1px solid #e7ddcd !important;
+}
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-sidebar-title,
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-input,
+.custom-css-chat-app[data-canal-estado] .custom-css-chat-back {
+  color: #0f1849 !important;
 }
 /* CMV-FIM */
 
@@ -215,10 +254,19 @@
 }
 .custom-css-chat-entrada-continuar,
 .custom-css-chat-entrada-comecar-nova {
-  color: #2c67ea;
-  min-height: 44px;
-  border-radius: 16px;
-  font-weight: 700;
+  min-height: 44px !important;
+  border-radius: 16px !important;
+  font-weight: 700 !important;
+}
+.custom-css-chat-entrada-continuar {
+  background: #2c67ea !important;
+  color: #ffffff !important;
+  border: 1px solid #2c67ea !important;
+}
+.custom-css-chat-entrada-comecar-nova {
+  background: transparent !important;
+  color: #2c67ea !important;
+  border: 1px solid #2c67ea !important;
 }
 .custom-css-chat-screen:has(.custom-css-chat-entrada) {
   background: #f9f2e8 !important;

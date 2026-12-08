@@ -954,6 +954,14 @@ describe('GET /motorista/notificacoes', () => {
     const r = await request('GET', '/motorista/notificacoes', { headers: { 'x-test-cnpj': cnpjDoTeste } });
     assert.deepEqual(r.body.itens.map((i) => i.link), ['/conta-bancaria', '/avisos/42', null]);
   });
+
+  test('link do chat por setor (/chat?setor=<1-9 dígitos>) passa; variações fora do padrão da 0138 somem', async () => {
+    const cnpjDoTeste = proximoCnpj();
+    const links = ['/chat', '/chat?setor=9', '/chat?setor=123456789', '/chat?setor=1234567890', '/chat?setor=', '/chat?setor=9&x=1', '/chat?setor=a'];
+    mockRespostas['rpc/hub_notificacao_listar'] = links.map((link, i) => notificacaoRow({ id: i + 1, link }));
+    const r = await request('GET', '/motorista/notificacoes', { headers: { 'x-test-cnpj': cnpjDoTeste } });
+    assert.deepEqual(r.body.itens.map((i) => i.link), ['/chat', '/chat?setor=9', '/chat?setor=123456789', null, null, null, null]);
+  });
 });
 
 describe('GET /motorista/notificacoes/nao-lidas', () => {

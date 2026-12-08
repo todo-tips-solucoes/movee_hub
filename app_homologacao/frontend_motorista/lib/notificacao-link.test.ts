@@ -16,6 +16,7 @@ test('linkPermitido: aceita cada rota da allowlist', () => {
   assert.equal(linkPermitido('/repasse'), '/repasse');
   assert.equal(linkPermitido('/campanhas/12'), '/campanhas/12');
   assert.equal(linkPermitido('/chat'), '/chat');
+  assert.equal(linkPermitido('/chat?setor=6'), '/chat?setor=6');
 });
 
 test('linkPermitido: recusa null/undefined/vazio', () => {
@@ -33,6 +34,14 @@ test('linkPermitido: recusa rota fora da allowlist (defesa em profundidade)', ()
   assert.equal(linkPermitido('/campanhas/'), null);
   assert.equal(linkPermitido('/chat/1'), null);
   assert.equal(linkPermitido('/chats'), null);
+  assert.equal(linkPermitido('/chat?setor=1&x=evil'), null);
+  assert.equal(linkPermitido('/chat?x=evil&setor=1'), null);
+  assert.equal(linkPermitido('/chat?setor=abc'), null);
+  assert.equal(linkPermitido('/chat?setor=1234567890'), null); // > 9 dígitos: o CHECK do banco e o backend recusam
+  assert.equal(linkPermitido('/chat?setor='), null);
+  assert.equal(linkPermitido('/chat?setor=1#x'), null);
+  assert.equal(linkPermitido('/chat?setor=1\n'), null);
+  assert.equal(linkPermitido('https://evil.example/chat?setor=1'), null);
   assert.equal(linkPermitido('//evil.example'), null);
   assert.equal(linkPermitido('/qualquer'), null);
 });

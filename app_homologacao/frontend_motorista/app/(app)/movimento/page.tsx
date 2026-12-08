@@ -229,7 +229,7 @@ export default function MovimentoPage() {
             independente do carregamento do movimento abaixo (FR-007). */}
         <NotificacoesCard />
 
-        {/* chat-motorista (6.1.3) — some sem NEXT_PUBLIC_CHAT_EXTERNO_URL https; fora do bloco do movimento para aparecer também sem movimento aberto. */}
+        {/* chat-motorista (6.1.3) — fora do bloco do movimento para aparecer também sem movimento aberto. */}
         <CardFaleComAMovee />
 
         {loading ? (
