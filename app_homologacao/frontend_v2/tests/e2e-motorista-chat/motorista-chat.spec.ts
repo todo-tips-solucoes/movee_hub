@@ -29,14 +29,13 @@ async function stubs(page: Page, externos: string[]) {
 test.describe('build COM a URL do chat', () => {
   test.skip(MODO !== 'com');
 
-  test('card visível com href exato, nova aba e noopener', async ({ page }) => {
+  test('card visível leva a /chat na mesma janela (sem nova aba)', async ({ page }) => {
     await stubs(page, []);
     await page.goto(`${BASE}/movimento`);
     const card = page.getByRole('link', { name: /Fale com a Movee/ });
     await expect(card).toBeVisible();
-    await expect(card).toHaveAttribute('href', URL_CHAT);
-    await expect(card).toHaveAttribute('target', '_blank');
-    expect(await card.getAttribute('rel')).toContain('noopener');
+    await expect(card).toHaveAttribute('href', '/chat');
+    await expect(card).not.toHaveAttribute('target', /.+/);
   });
 
   test('/chat redireciona para a URL do chat', async ({ page }) => {
