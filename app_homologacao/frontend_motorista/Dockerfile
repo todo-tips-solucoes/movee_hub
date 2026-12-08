@@ -20,11 +20,6 @@ COPY . .
 ARG BACKEND_URL=http://backend_homologacao:3000
 ENV BACKEND_URL=$BACKEND_URL
 
-# URL do Chat Externo do CMV (chat-motorista): NEXT_PUBLIC_* e inlinada NO BUILD, entao precisa ser build arg.
-# Vazia/ausente (ou sem https) = card "Fale com a Movee" nao aparece.
-ARG NEXT_PUBLIC_CHAT_EXTERNO_URL=""
-ENV NEXT_PUBLIC_CHAT_EXTERNO_URL=$NEXT_PUBLIC_CHAT_EXTERNO_URL
-
 RUN npm run build
 
 # ── Runner ─────────────────────────────────────────────────────────────────────

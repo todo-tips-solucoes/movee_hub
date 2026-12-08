@@ -77,12 +77,12 @@ docker run --rm --memory=1536m \
   "$PLAYWRIGHT_IMAGE" \
   bash -lc '
     set -e
-    for modo in com sem; do
+    for modo in unico; do # build único (NEXT_PUBLIC_CHAT_EXTERNO_URL removida)
       pkill -f "[n]ext-server|[n]ext start" 2>/dev/null || true
       # guarda anti-oco: a porta TEM de estar livre, senão o servidor antigo (outro build) seguiria atendendo
       for i in $(seq 1 15); do pgrep -f "[n]ext-server" >/dev/null || break; sleep 1; done
       pgrep -f "[n]ext-server" >/dev/null && { echo "ABORTADO: servidor do build anterior nao morreu ($modo)"; exit 1; }
-      if [ "$modo" = com ]; then export NEXT_PUBLIC_CHAT_EXTERNO_URL="https://exemplo.invalid/e?x=1"; else unset NEXT_PUBLIC_CHAT_EXTERNO_URL; fi
+      unset NEXT_PUBLIC_CHAT_EXTERNO_URL
       rm -rf .next
       npm run build > /tmp/next-build-$modo.log 2>&1 || { echo "BUILD_FAILED ($modo)"; tail -150 /tmp/next-build-$modo.log; exit 1; }
       (PORT=3006 HOSTNAME=0.0.0.0 npx next start -p 3006 -H 0.0.0.0 > /tmp/next-start-$modo.log 2>&1 &)
@@ -92,7 +92,7 @@ docker run --rm --memory=1536m \
         sleep 1
       done
       [ -n "$ok" ] || { echo "FRONTEND_NAO_SUBIU ($modo)"; cat /tmp/next-start-$modo.log; exit 1; }
-      (cd /work && CHAT_MODO=$modo npx playwright test -c playwright.config.motorista-chat.ts) || {
+      (cd /work && npx playwright test -c playwright.config.motorista-chat.ts) || {
         echo "--- diagnostico ($modo): resposta de /chat e log do next start ---"
         curl -si "$MOTORISTA_E2E_BASE_URL/chat" | head -12; tail -25 /tmp/next-start-$modo.log; exit 1; }
     done

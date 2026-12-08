@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const {
-  criarClienteCmv, CmvErro, extrairLista, extrairId, montarNomeContato, variantesTelefoneBR, assinaturaConfere,
+  criarClienteCmv, CmvErro, extrairLista, extrairId, montarNomeContato, variantesTelefoneBR, assinaturaConfere, telefoneParaEntrada, montarUrlCanal,
 } = require('../lib/cmv-client');
 
 const ENV = { CMV_API_BASE_URL: 'https://cmv.exemplo', CMV_CHAT_TOKEN: 'TOKEN-FALSO' };
@@ -156,4 +156,111 @@ test('log nunca leva token, CPF, telefone ou nome', async () => {
   const tudo = log.linhas.join('\n');
   assert.match(tudo, /\[cmv\] operacao=criarContato codigo=CMV_RECUSOU status=422/);
   for (const proibido of ['TOKEN-FALSO', '12345678900', '5541988887777', 'Fulano', '123.456']) assert.equal(tudo.includes(proibido), false);
+});
+
+// ---- V2: conversa por setor (abrirConversaCanal / lerConfigCanal / fixarSetorTicket) ----
+const ENTRADA = '29c4c825-82e1-4eb1-a427-03040e094922';
+const H32 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const ENV2 = { ...ENV, CMV_CHAT_ENTRADA: ENTRADA };
+
+test('abrirConversaCanal: POST público na rota da página, corpo do formulário, SEM Authorization', async () => {
+  const vistas = [];
+  const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, { success: true, c: 8, h: H32 }); } });
+  const r = await c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana — CPF 123.456.789-09' });
+  assert.deepEqual(r, { c: '8', h: H32 });
+  assert.equal(vistas[0].u, `https://cmv.exemplo/external-chat-entrada/${ENTRADA}/conversa`);
+  assert.equal(vistas[0].o.method, 'POST');
+  assert.equal(vistas[0].o.headers.Authorization, undefined);
+  assert.deepEqual(JSON.parse(vistas[0].o.body), {
+    ddi: '55', telefone: '41999990001', semTelefone: false, nome: 'Ana — CPF 123.456.789-09', aceite: true, website: '',
+  });
+});
+
+test('abrirConversaCanal: telefone ausente/fora do padrão → semTelefone', async () => {
+  for (const tel of [null, '', '14155550100', '5541']) {
+    const vistas = [];
+    const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push(JSON.parse(o.body)); return resp(200, { success: true, c: 8, h: H32 }); } });
+    await c.abrirConversaCanal({ telefone: tel, nome: 'X' });
+    assert.deepEqual([vistas[0].semTelefone, vistas[0].telefone], [true, ''], String(tel));
+  }
+  assert.deepEqual(telefoneParaEntrada('5511967296849'), { telefone: '11967296849', semTelefone: false });
+});
+
+test('abrirConversaCanal: sem CMV_CHAT_ENTRADA (ou não-UUID) → erro claro e zero chamadas', async () => {
+  for (const env of [ENV, { ...ENV, CMV_CHAT_ENTRADA: '../x' }]) {
+    let n = 0;
+    const { c, log } = cliente({ env, fetchImpl: async () => { n += 1; return resp(200, {}); } });
+    await assert.rejects(c.abrirConversaCanal({ telefone: '5541999990001', nome: 'X' }), (e) => e instanceof CmvErro && e.codigo === 'CMV_ENTRADA_AUSENTE');
+    assert.equal(n, 0);
+    assert.ok(log.linhas.some((l) => l.includes('CMV_ENTRADA_AUSENTE')));
+  }
+});
+
+test('abrirConversaCanal: 429 (limitador da página) → CMV_INDISPONIVEL; resposta sem c/h → CANAL_SEM_CONVERSA', async () => {
+  const a = cliente({ env: ENV2, fetchImpl: async () => resp(429, {}) });
+  await assert.rejects(a.c.abrirConversaCanal({ telefone: null, nome: 'X' }), (e) => e.codigo === 'CMV_INDISPONIVEL' && e.tipo === 'indisponivel');
+  for (const corpo of [{ success: false }, { success: true, c: 8 }, { success: true, c: 8, h: '../../x' }, null]) {
+    const b = cliente({ env: ENV2, fetchImpl: async () => resp(200, corpo) });
+    await assert.rejects(b.c.abrirConversaCanal({ telefone: null, nome: 'X' }), (e) => e.codigo === 'CANAL_SEM_CONVERSA');
+  }
+});
+
+test('429: retryAfter vem de retry-after (ou ratelimit-reset), teto 60 s, padrão 30 s', async () => {
+  const com = (h) => cliente({ env: ENV2, fetchImpl: async () => ({ ...resp(429, {}), headers: new Headers(h) }) }).c;
+  for (const [h, esperado] of [[{ 'retry-after': '12' }, 12], [{ 'ratelimit-reset': '7' }, 7], [{ 'retry-after': '9999' }, 60], [{}, 30], [{ 'retry-after': 'x' }, 30]]) {
+    await assert.rejects(com(h).abrirConversaCanal({ telefone: null, nome: 'X' }), (e) => e.status === 429 && e.retryAfter === esperado, JSON.stringify(h));
+  }
+});
+
+test('lerConfigCanal: GET público em /external-chat-canal/<c>/<h>/config; devolve ticketId/status/closed', async () => {
+  const vistas = [];
+  const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, { ticketId: 175887, status: 'open', closed: false, contactName: 'x' }); } });
+  assert.deepEqual(await c.lerConfigCanal('8', H32), { ticketId: 175887, status: 'open', closed: false });
+  assert.equal(vistas[0].u, `https://cmv.exemplo/external-chat-canal/8/${H32}/config`);
+  assert.equal(vistas[0].o.method, 'GET');
+  assert.equal(vistas[0].o.headers.Authorization, undefined);
+});
+
+test('lerConfigCanal: 404 → null; ticketId inválido → null; c/h fora do formato recusados SEM chamar (path injection)', async () => {
+  let n = 0;
+  const { c } = cliente({ env: ENV2, fetchImpl: async () => { n += 1; return resp(404, {}); } });
+  assert.equal(await c.lerConfigCanal('8', H32), null);
+  const b = cliente({ env: ENV2, fetchImpl: async () => resp(200, { ticketId: 'abc' }) });
+  assert.equal((await b.c.lerConfigCanal('8', H32)).ticketId, null);
+  n = 0;
+  for (const [cc, hh] of [['8/../x', H32], ['8', 'curto'], ['8', `${H32}/..`]]) {
+    await assert.rejects(c.lerConfigCanal(cc, hh), (e) => e instanceof CmvErro && e.codigo === 'CANAL_INVALIDO');
+  }
+  assert.equal(n, 0);
+  const e500 = cliente({ env: ENV2, fetchImpl: async () => resp(500, {}) });
+  await assert.rejects(e500.c.lerConfigCanal('8', H32), (e) => e.codigo === 'CMV_INDISPONIVEL');
+});
+
+test('fixarSetorTicket: POST /api/tickets/updateAPI com Bearer e só ticketId+queueId', async () => {
+  const vistas = [];
+  const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, {}); } });
+  await c.fixarSetorTicket(175887, 6);
+  assert.equal(vistas[0].u, 'https://cmv.exemplo/api/tickets/updateAPI');
+  assert.equal(vistas[0].o.headers.Authorization, 'Bearer TOKEN-FALSO');
+  assert.deepEqual(JSON.parse(vistas[0].o.body), { ticketId: '175887', queueId: '6' });
+  const r = cliente({ env: ENV2, fetchImpl: async () => resp(401, {}) });
+  await assert.rejects(r.c.fixarSetorTicket(1, 2), (e) => e.codigo === 'CREDENCIAL_RECUSADA');
+});
+
+test('urlCanal: página do Chat Externo com c, h e api (https) — o que o app valida', () => {
+  const { c } = cliente({ env: ENV2 });
+  const u = new URL(c.urlCanal('8', H32));
+  assert.equal(`${u.origin}${u.pathname}`, 'https://app.chatmasterveloz.com/chat/index.html');
+  assert.deepEqual([u.searchParams.get('c'), u.searchParams.get('h'), u.searchParams.get('api')], ['8', H32, 'https://cmv.exemplo']);
+  assert.equal(montarUrlCanal('1', H32, 'https://x.invalid/'), `https://app.chatmasterveloz.com/chat/index.html?c=1&h=${H32}&api=https%3A%2F%2Fx.invalid`);
+});
+
+test('V2: nenhuma operação nova loga hash, token, nome ou telefone', async () => {
+  const { c, log } = cliente({ env: ENV2, fetchImpl: async () => resp(500, {}) });
+  await c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana Sigilo' }).catch(() => {});
+  await c.lerConfigCanal('8', H32).catch(() => {});
+  await c.fixarSetorTicket(1, 2).catch(() => {});
+  const todo = log.linhas.join('\n');
+  assert.ok(log.linhas.length === 3);
+  for (const p of [H32, 'TOKEN-FALSO', 'Ana Sigilo', '41999990001', ENTRADA]) assert.ok(!todo.includes(p), p);
 });

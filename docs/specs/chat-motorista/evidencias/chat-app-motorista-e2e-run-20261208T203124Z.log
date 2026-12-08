@@ -1,0 +1,16 @@
+
+Running 11 tests using 1 worker
+
+  ✓   1 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:50:5 › lista 2 setores com selo de não lidas só onde há (359ms)
+  ✓   2 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:59:5 › tocar num setor faz POST com o setorId e navega para a URL do CMV (449ms)
+  ✓   3 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:70:5 › ?setor=<id> abre direto, sem toque (322ms)
+  ✓   4 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:80:5 › 403 na lista mostra "Chat indisponível" (327ms)
+  ✓   5 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:87:5 › 502 na conversa mantém a lista e mostra erro, sem navegar (381ms)
+  ✓   6 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:106:7 › URL inválida do backend (host errado) NÃO navega (362ms)
+  ✓   7 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:106:7 › URL inválida do backend (http) NÃO navega (334ms)
+  ✓   8 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:106:7 › URL inválida do backend (sem h) NÃO navega (353ms)
+  ✓   9 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:106:7 › URL inválida do backend (ausente) NÃO navega (353ms)
+  ✓  10 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:118:5 › card "Fale com a Movee" na home leva a /chat (1.3s)
+  ✓  11 [chromium] › tests/e2e-motorista-chat/motorista-chat.spec.ts:128:5 › toque duplo gera um POST só (1.2s)
+
+  11 passed (6.8s)

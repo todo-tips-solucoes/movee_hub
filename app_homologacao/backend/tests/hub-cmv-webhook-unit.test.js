@@ -15,19 +15,26 @@ const log = { warn: (m) => logs.push(String(m)), info: (m) => logs.push(String(m
 const rpc = async (nome, args) => {
   rpcs.push({ nome, args });
   if (rpcResp instanceof Error) throw rpcResp;
-  return rpcResp;
+  return nome === 'hub_chat_conversa_por_ticket' ? conversa : rpcResp;
 };
+let conversa; let fixacoes; let fixarErro; let listaSetores;
+const cliente = { fixarSetorTicket: async (t, q) => { fixacoes.push([t, q]); if (fixarErro) throw new Error('boom'); } };
+const setores = { listar: async () => { if (listaSetores instanceof Error) throw listaSetores; return listaSetores; } };
+const esperar = () => new Promise((r) => { setTimeout(r, 30); }); // o refixar roda DEPOIS da resposta 200
 
 before(async () => {
   const app = express();
   // igual ao server.js: o parser global NÃO pode consumir o corpo desta rota (ela vem antes dele)
-  app.use('/api/v1/integracoes/cmv/webhook', criarRouterWebhook({ rpc, env, log }));
+  app.use('/api/v1/integracoes/cmv/webhook', criarRouterWebhook({ rpc, env, log, cliente, setores }));
   app.use(express.json());
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
   base = `http://127.0.0.1:${server.address().port}/api/v1/integracoes/cmv/webhook`;
 });
 after(() => server.close());
-beforeEach(() => { rpcs = []; rpcResp = 'push'; env.CMV_EMPRESA_TOKEN = CHAVE; logs = []; });
+beforeEach(() => {
+  rpcs = []; rpcResp = 'push'; env.CMV_EMPRESA_TOKEN = CHAVE; logs = []; conversa = null; fixacoes = []; fixarErro = false;
+  listaSetores = [{ id: 6, nome: 'Financeiro' }, { id: 9, nome: 'Operacional' }];
+});
 
 const assinar = (corpo) => `sha256=${crypto.createHmac('sha256', CHAVE).update(corpo).digest('hex')}`;
 async function enviar(objOuTexto, { assinatura, semAssinatura = false } = {}) {
@@ -45,7 +52,10 @@ test('assinatura certa → RPC com push=true e as duas formas do telefone', asyn
   assert.deepEqual(r.json, { resultado: 'push' });
   assert.deepEqual(rpcs, [{
     nome: 'hub_cmv_webhook_registrar',
-    args: { p_evento_id: fixture.eventoId, p_telefones: ['554199999999', '5541999999999'], p_push: true },
+    args: {
+      p_evento_id: fixture.eventoId, p_telefones: ['554199999999', '5541999999999'], p_push: true,
+      p_chamado_id: 15321, p_setores: { 6: 'Financeiro', 9: 'Operacional' },
+    },
   }]);
 });
 
@@ -91,7 +101,7 @@ test('push=false: fromMe:false, mensagem lista, userId null, sender fora do padr
     com({ fromMe: false }),
     com({ mensagem: [{ body: 'x' }] }),
     com({ mensagem: { ...fixture.mensagem, userId: null } }),
-    com({ sender: '14155550100' }),
+    com({ sender: '14155550100', chamadoId: null }),
   ];
   for (const c of casos) {
     rpcs = [];
@@ -120,5 +130,89 @@ test('o log nunca recebe token, sender nem corpo', async () => {
   for (const proibido of ['TOKEN-FALSO', '554199999999', 'Texto sintetico', CHAVE, fixture.eventoId]) {
     assert.ok(!todo.includes(proibido), `log vazou ${proibido}`);
   }
-  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave)$/.test(l)));
+  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave|refixar=falhou)$/.test(l)));
+});
+
+// ---- V2: conversa por setor ----
+test('push por chamadoId: vai o chamadoId e os nomes dos setores (título "<Setor> respondeu" é montado no banco)', async () => {
+  await enviar(com({ chamadoId: 175887 }));
+  assert.equal(rpcs[0].args.p_chamado_id, 175887);
+  assert.deepEqual(rpcs[0].args.p_setores, { 6: 'Financeiro', 9: 'Operacional' });
+});
+
+test('push com chamadoId mas SEM telefone aproveitável (contato semTelefone) ainda dispara; sem nenhum dos dois, não', async () => {
+  let r = await enviar(com({ sender: 'sem-telefone', chamadoId: 175887 }));
+  assert.equal(r.status, 200);
+  assert.deepEqual([rpcs[0].args.p_push, rpcs[0].args.p_telefones], [true, []]);
+  rpcs = [];
+  await enviar(com({ sender: 'sem-telefone', chamadoId: 'x' }));
+  assert.equal(rpcs[0].args.p_push, false);
+  assert.equal(rpcs[0].args.p_chamado_id, null);
+});
+
+test('fallback por telefone (ticket antigo): chamadoId inválido vira null e o telefone segue', async () => {
+  for (const ruim of [0, -3, 1.5, '15x21', '', '-3', '0', null, 2 ** 60]) {
+    rpcs = [];
+    await enviar(com({ chamadoId: ruim }));
+    assert.equal(rpcs[0].args.p_chamado_id, null, String(ruim));
+    assert.equal(rpcs[0].args.p_push, true);
+    assert.deepEqual(rpcs[0].args.p_telefones, ['554199999999', '5541999999999']);
+  }
+});
+
+test('lista de setores do CMV fora do ar não derruba o webhook: p_setores={} e 200', async () => {
+  listaSetores = new Error('cmv fora');
+  const r = await enviar(com({ chamadoId: 175887 }));
+  assert.deepEqual([r.status, r.json], [200, { resultado: 'push' }]);
+  assert.deepEqual(rpcs[0].args.p_setores, {});
+});
+
+test('chamadoId numérico em string ("175887") vale como o número', async () => {
+  await enviar(com({ chamadoId: '175887' }));
+  assert.equal(rpcs[0].args.p_chamado_id, 175887);
+});
+
+const REABERTURA = { acao: 'action_from_user', fromMe: false, mensagem: undefined, ticketData: { reabertura: true, status: 'open' }, origemDoEvento: 'contato' };
+
+test('reabertura de conversa conhecida: responde 200 e re-fixa o setor no ticket (best-effort)', async () => {
+  conversa = { contaId: 7, setorId: 6 };
+  rpcResp = 'registrado';
+  const r = await enviar(com({ ...REABERTURA, chamadoId: 175887 }));
+  assert.deepEqual([r.status, r.json], [200, { resultado: 'registrado' }]);
+  await esperar();
+  assert.deepEqual(rpcs.map((x) => x.nome), ['hub_cmv_webhook_registrar', 'hub_chat_conversa_por_ticket']);
+  assert.deepEqual(rpcs[1].args, { p_ticket_id: 175887 });
+  assert.deepEqual(fixacoes, [[175887, 6]]);
+});
+
+test('reabertura no topo do payload e chamadoId em string também re-fixam o setor', async () => {
+  conversa = { contaId: 7, setorId: 6 };
+  rpcResp = 'registrado';
+  const { ticketData, ...topo } = REABERTURA;
+  await enviar(com({ ...topo, reabertura: true, chamadoId: '175887' }));
+  await esperar();
+  assert.deepEqual(fixacoes, [[175887, 6]]);
+});
+
+test('reabertura NÃO re-fixa: ticket sem conversa, evento repetido, origem "api" (eco da nossa fixação), sem reabertura', async () => {
+  const casos = [
+    [{ ...REABERTURA }, null, 'registrado'],
+    [{ ...REABERTURA }, { contaId: 7, setorId: 6 }, 'repetido'],
+    [{ ...REABERTURA, origemDoEvento: 'api' }, { contaId: 7, setorId: 6 }, 'registrado'],
+    [{ ...REABERTURA, ticketData: { reabertura: false } }, { contaId: 7, setorId: 6 }, 'registrado'],
+  ];
+  for (const [extra, conv, resultado] of casos) {
+    fixacoes = []; conversa = conv; rpcResp = resultado;
+    await enviar(com({ ...extra, chamadoId: 175887 }));
+    await esperar();
+    assert.deepEqual(fixacoes, [], JSON.stringify([extra, resultado]));
+  }
+});
+
+test('falha ao re-fixar não muda a resposta (200) e só loga o aviso fixo', async () => {
+  conversa = { contaId: 7, setorId: 6 }; rpcResp = 'registrado'; fixarErro = true;
+  const r = await enviar(com({ ...REABERTURA, chamadoId: 175887 }));
+  await esperar();
+  assert.equal(r.status, 200);
+  assert.ok(logs.includes('[cmv-webhook] refixar=falhou'));
 });

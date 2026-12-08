@@ -72,6 +72,7 @@ const motoristaPushRoutes = require('./routes/motorista-push');
 // padrão de motoristaPushRoutes acima).
 const motoristaAdiantamentoRoutes = require('./routes/motorista-adiantamento');
 const motoristaCampanhasRoutes = require('./routes/motorista-campanhas');
+const motoristaChatRoutes = require('./routes/motorista-chat');
 // adiantamento-motorista (tasks.md FASE 3.3) — tick de 60s (processar/
 // órfãos/expurgo), iniciado no boot perto de app.listen (mesmo padrão de
 // hubPushWorker.iniciarExpurgoPeriodico acima).
@@ -2777,6 +2778,10 @@ motoristaRoutes.router.use('/', motoristaRoutes.authenticateMotorista, motorista
 // campanhas do motorista — GET /campanhas, /campanhas/:id, /campanhas/:id/premios/:premioId/foto.
 // Mesmo padrão acima: authenticateMotorista explícito (identidade só da claim da sessão).
 motoristaRoutes.router.use('/', motoristaRoutes.authenticateMotorista, motoristaCampanhasRoutes.router);
+
+// chat do motorista V2 — GET /chat/setores, POST /chat/conversa (uma conversa do Chat Externo por motorista×setor).
+// Mesmo padrão: authenticateMotorista explícito (identidade só da claim da sessão).
+motoristaRoutes.router.use('/', motoristaRoutes.authenticateMotorista, motoristaChatRoutes.router);
 
 // hub-fundacoes (FASE 3) — /api/v1/auth/* (login/refresh/logout/recuperar-senha/
 // redefinir-senha). Sem authenticateToken aqui — o próprio router aplica

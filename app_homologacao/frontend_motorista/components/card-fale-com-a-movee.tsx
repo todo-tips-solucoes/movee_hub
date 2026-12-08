@@ -1,16 +1,8 @@
-/**
- * Card "Fale com a Movee" da home (chat-motorista 6.1.2): leva a /chat (mesma janela), único ponto que abre o Chat Externo do CMV.
- * Sem NEXT_PUBLIC_CHAT_EXTERNO_URL valida (https), não renderiza — a home segue como sempre.
- * A variável é inlinada no build (a prova de bundle do rito procura essa URL).
- */
+/** Card "Fale com a Movee" da home (chat-motorista): leva à lista de setores em /chat. Quem não tem o chat vê o estado "indisponível" lá (403). */
 import Link from 'next/link';
 import { ArrowUpRight, Chat } from '@/components/ui/icons';
-import { urlChatExterno } from '@/lib/chat-externo';
 
 export function CardFaleComAMovee() {
-  const url = urlChatExterno(process.env.NEXT_PUBLIC_CHAT_EXTERNO_URL);
-  if (!url) return null;
-
   return (
     <Link
       href="/chat"
