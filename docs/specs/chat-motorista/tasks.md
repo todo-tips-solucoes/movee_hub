@@ -235,15 +235,15 @@ Ref: spec US4, FR-008; plan §CSS (mapa protótipo → âncora); `CSSDOC/referen
 
 ### 9.1 Gates com números `[C]`
 
-- [ ] 9.1.1 Em `EV/gates.md`, contra `EV/baseline.md`: B `npm test` (verificador de órfãos exit 0), M `npm test` + `tsc`, V `vitest` + `tsc` + lint (0 erro novo), `next build` de M e V, detector impeccable 0 achados, drivers `hub-chat-motorista-db.sh`, `hub-chat-motorista-integration.sh`, `hub-chat-app-e2e-browser.sh` e o E2E do app, `conferir_seletores.py` exit 0.
+- [x] 9.1.1 Em `EV/gates.md`, contra `EV/baseline.md`: B `npm test` (verificador de órfãos exit 0), M `npm test` + `tsc`, V `vitest` + `tsc` + lint (0 erro novo), `next build` de M e V, detector impeccable 0 achados, drivers `hub-chat-motorista-db.sh`, `hub-chat-motorista-integration.sh`, `hub-chat-app-e2e-browser.sh` e o E2E do app, `conferir_seletores.py` exit 0.
 
 ### 9.2 Controle negativo com guarda anti-oco `[C]`
 
-- [ ] 9.2.1 Para cada ID da regra 4: comentar/neutralizar a linha marcada; **conferir no arquivo** que o padrão sumiu (abortar se não sumiu); rodar o teste que a cobre; exigir ≥ 1 falha; restaurar e conferir `git diff` vazio. Mapa: `G-WEBHOOK-AUTH` → `hub-cmv-webhook-unit` e 8.1; `G-WEBHOOK-CLAIM`, `G-IDEMP-WEBHOOK`, `G-CPF-CLAIM`, `G-GRUPO` → `hub-chat-motorista-db.sh`; `G-SETOR` → `hub-chat-app-rotas-unit`; `G-HTTPS` → `hub-cmv-client-unit`. Tabela ID → falhas com a guarda removida → falhas restaurada em `EV/controle-negativo.md`.
+- [x] 9.2.1 Para cada ID da regra 4: comentar/neutralizar a linha marcada; **conferir no arquivo** que o padrão sumiu (abortar se não sumiu); rodar o teste que a cobre; exigir ≥ 1 falha; restaurar e conferir `git diff` vazio. Mapa: `G-WEBHOOK-AUTH` → `hub-cmv-webhook-unit` e 8.1; `G-WEBHOOK-CLAIM`, `G-IDEMP-WEBHOOK`, `G-CPF-CLAIM`, `G-GRUPO` → `hub-chat-motorista-db.sh`; `G-SETOR` → `hub-chat-app-rotas-unit`; `G-HTTPS` → `hub-cmv-client-unit`. Tabela ID → falhas com a guarda removida → falhas restaurada em `EV/controle-negativo.md`.
 
 ### 9.3 Varredura de segredos e de dados pessoais no diff `[C]`
 
-- [ ] 9.3.1 `git diff main...HEAD` sem token, Token da Empresa, CPF/telefone reais ou corpo de aviso real; gitleaks (guarda do PR #246) verde; `grep -rn "console\.\(log\|error\|warn\)" B/lib/cmv-*.js B/routes/cmv-webhook.js B/routes/hub-chat-app.js` revisado linha a linha contra a regra 5. Resultado em `EV/gates.md`.
+- [x] 9.3.1 `git diff main...HEAD` sem token, Token da Empresa, CPF/telefone reais ou corpo de aviso real; gitleaks (guarda do PR #246) verde; `grep -rn "console\.\(log\|error\|warn\)" B/lib/cmv-*.js B/routes/cmv-webhook.js B/routes/hub-chat-app.js` revisado linha a linha contra a regra 5. Resultado em `EV/gates.md`.
 
 ### 9.4 Revisão adversarial independente antes do PR `[C]`
 
