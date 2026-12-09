@@ -130,7 +130,7 @@ test('o log nunca recebe token, sender nem corpo', async () => {
   for (const proibido of ['TOKEN-FALSO', '554199999999', 'Texto sintetico', CHAVE, fixture.eventoId]) {
     assert.ok(!todo.includes(proibido), `log vazou ${proibido}`);
   }
-  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave|refixar=falhou)$/.test(l)));
+  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave|refixar=falhou|troca fila=(\d+|-) origem=[a-z]+ reab=[01])$/.test(l)));
 });
 
 // ---- V2: conversa por setor ----
@@ -215,4 +215,43 @@ test('falha ao re-fixar não muda a resposta (200) e só loga o aviso fixo', asy
   await esperar();
   assert.equal(r.status, 200);
   assert.ok(logs.includes('[cmv-webhook] refixar=falhou'));
+});
+
+// ---- 09/12: em produção a reabertura caiu no setor de entrada por um action_from_user separado ----
+const TROCA = (queueId, origemDoEvento) => ({ acao: 'action_from_user', fromMe: false, mensagem: undefined,
+  ticketData: { queueId }, ticketData_completo: { queueId: null }, origemDoEvento });
+
+test('troca automática para o setor de entrada (sistema/contato/chatbot) volta ao setor da conversa', async () => {
+  for (const origem of ['sistema', 'contato', 'chatbot']) {
+    fixacoes = []; conversa = { contaId: 7, setorId: 9 }; rpcResp = 'registrado';
+    await enviar(com({ ...TROCA(6, origem), chamadoId: 175924 }));
+    await esperar();
+    assert.deepEqual(fixacoes, [[175924, 9]], origem);
+  }
+});
+
+test('troca NÃO re-fixa: feita por gente/fluxo, eco "api", já no setor certo, origem desconhecida, ticket sem conversa', async () => {
+  const casos = [
+    [TROCA(6, 'painel'), { contaId: 7, setorId: 9 }],
+    [TROCA(6, 'flowbuilder'), { contaId: 7, setorId: 9 }],
+    [TROCA(6, 'ia'), { contaId: 7, setorId: 9 }],
+    [TROCA(6, 'api'), { contaId: 7, setorId: 9 }],
+    [TROCA(9, 'sistema'), { contaId: 7, setorId: 9 }],
+    [TROCA(6, 'qualquer'), { contaId: 7, setorId: 9 }],
+    [TROCA(6, 'sistema'), null],
+  ];
+  for (const [ev, conv] of casos) {
+    fixacoes = []; conversa = conv; rpcResp = 'registrado';
+    await enviar(com({ ...ev, chamadoId: 175924 }));
+    await esperar();
+    assert.deepEqual(fixacoes, [], JSON.stringify([ev.origemDoEvento, ev.ticketData, conv]));
+  }
+});
+
+test('troca: log só com palavras conhecidas (origem de fora vira "outra")', async () => {
+  rpcResp = 'registrado';
+  await enviar(com({ ...TROCA(6, 'sistema'), chamadoId: 175924 }));
+  await enviar(com({ ...TROCA(6, '<script>'), chamadoId: 175924 }));
+  assert.ok(logs.includes('[cmv-webhook] troca fila=6 origem=sistema reab=0'));
+  assert.ok(logs.includes('[cmv-webhook] troca fila=6 origem=outra reab=0'));
 });
