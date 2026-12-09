@@ -26,6 +26,11 @@ const idPositivo = (v) => {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 };
 
+// troca de setor que o próprio CMV faz (regras, entrada do contato, chatbot) — essas a gente desfaz
+const ORIGENS_AUTOMATICAS = new Set(['sistema', 'contato', 'chatbot']);
+// só palavras conhecidas vão ao log (o campo vem de fora)
+const ORIGENS_LOG = new Set([...ORIGENS_AUTOMATICAS, 'api', 'painel', 'flowbuilder', 'ia', 'agendamento']);
+
 function criarRouterWebhook({
   rpc = rpcPadrao, env = process.env, log = console, cliente = clienteCmv(), setores = leitorSetores(cliente),
 } = {}) {
@@ -48,10 +53,10 @@ function criarRouterWebhook({
   }
 
   // Best-effort, DEPOIS da resposta 200: o encerrado fica sem setor [M] e o menu pode voltar na retomada.
-  async function refixarSetor(ticketId) {
+  async function refixarSetor(ticketId, filaAtual) {
     try {
       const conv = await rpc('hub_chat_conversa_por_ticket', { p_ticket_id: ticketId });
-      if (conv && idPositivo(conv.setorId)) await cliente.fixarSetorTicket(ticketId, conv.setorId);
+      if (conv && idPositivo(conv.setorId) && conv.setorId !== filaAtual) await cliente.fixarSetorTicket(ticketId, conv.setorId);
     } catch {
       log.warn('[cmv-webhook] refixar=falhou');
     }
@@ -73,14 +78,25 @@ function criarRouterWebhook({
     let telefones = [];
     let chamadoId = null;
     let reabriu = false;
+    let filaNova = null;
     try {
       const j = JSON.parse(bruto.toString('utf8'));
       const m = j && j.mensagem;
       eventoId = typeof j?.eventoId === 'string' && j.eventoId.length >= 1 && j.eventoId.length <= 100 ? j.eventoId : null;
       telefones = variantesTelefoneBR(j?.sender);
       chamadoId = idPositivo(j?.chamadoId);
-      // reabertura de um ticket (volta do contato); o aviso da nossa própria troca de setor vem com origem "api"
-      reabriu = chamadoId !== null && (j?.ticketData?.reabertura === true || j?.reabertura === true) && j?.origemDoEvento !== 'api';
+      // Re-fixa o setor da conversa quando o CMV o troca sozinho: na reabertura (volta do contato) o ticket cai
+      // no setor de entrada da conexão, às vezes num aviso action_from_user SEPARADO e posterior ao da reabertura
+      // (medido em produção 09/12: só a flag não bastou). Troca feita por gente ou fluxo (painel, flowbuilder, ia)
+      // é respeitada; o eco da nossa própria fixação vem com origem "api" e fica fora.
+      const origem = typeof j?.origemDoEvento === 'string' ? j.origemDoEvento : '';
+      filaNova = idPositivo(j?.ticketData?.queueId);
+      const flag = j?.ticketData?.reabertura === true || j?.reabertura === true;
+      const trocaAutomatica = j?.acao === 'action_from_user' && filaNova !== null && ORIGENS_AUTOMATICAS.has(origem);
+      reabriu = chamadoId !== null && origem !== 'api' && (flag || trocaAutomatica);
+      if (j?.acao === 'action_from_user') {
+        log.info(`[cmv-webhook] troca fila=${filaNova ?? '-'} origem=${ORIGENS_LOG.has(origem) ? origem : 'outra'} reab=${flag ? 1 : 0}`);
+      }
       push = j?.fromMe === true && !!m && typeof m === 'object' && !Array.isArray(m) && m.userId != null
         && (telefones.length > 0 || chamadoId !== null);
     } catch {
@@ -102,7 +118,7 @@ function criarRouterWebhook({
     }
     log.info(`[cmv-webhook] resultado=${resultado}`);
     res.status(200).json({ resultado });
-    if (reabriu && resultado !== 'repetido') refixarSetor(chamadoId);
+    if (reabriu && resultado !== 'repetido') refixarSetor(chamadoId, filaNova);
     return undefined;
   });
 
