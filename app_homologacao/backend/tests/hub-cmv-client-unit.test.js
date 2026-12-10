@@ -163,6 +163,25 @@ const ENTRADA = '29c4c825-82e1-4eb1-a427-03040e094922';
 const H32 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const ENV2 = { ...ENV, CMV_CHAT_ENTRADA: ENTRADA };
 
+test('limitador da entrada: loga restante e reset crus (200 e 429), só números; sem cabeçalho, nada', async () => {
+  const comH = (status, corpo, h) => async () => ({ ...resp(status, corpo), headers: new Headers(h) });
+  const log = espiaoLog();
+  await cliente({ env: ENV2, log, fetchImpl: comH(200, { success: true, c: 8, h: H32 }, { 'ratelimit-limit': '5', 'ratelimit-remaining': '4', 'ratelimit-reset': '900' }) })
+    .c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' });
+  await assert.rejects(cliente({ env: ENV2, log, fetchImpl: comH(429, {}, { 'ratelimit-limit': '5', 'ratelimit-remaining': '0', 'ratelimit-reset': '<x>' }) })
+    .c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), (e) => e.status === 429 && e.retryAfter === 30);
+  const lim = log.linhas.filter((l) => l.includes('[cmv] limite'));
+  assert.deepEqual(lim, [
+    '[cmv] limite operacao=abrirConversaCanal status=200 restante=4 reset=900',
+    '[cmv] limite operacao=abrirConversaCanal status=429 restante=0 reset=-',
+  ]);
+  for (const proibido of ['Ana', '41999990001', H32, ENTRADA, '<x>']) assert.equal(log.linhas.join('\n').includes(proibido), false);
+
+  const semH = espiaoLog();
+  await cliente({ env: ENV2, log: semH, fetchImpl: async () => resp(200, { success: true, c: 8, h: H32 }) }).c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' });
+  assert.equal(semH.linhas.some((l) => l.includes('[cmv] limite')), false);
+});
+
 test('abrirConversaCanal: POST público na rota da página, corpo do formulário, SEM Authorization', async () => {
   const vistas = [];
   const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, { success: true, c: 8, h: H32 }); } });

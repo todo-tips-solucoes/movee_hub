@@ -39,12 +39,15 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   motivo?: string;
-  constructor(message: string, status: number, code?: string, motivo?: string) {
+  /** Segundos do cabeçalho Retry-After (429), quando vier legível. */
+  retryAfter?: number;
+  constructor(message: string, status: number, code?: string, motivo?: string, retryAfter?: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.motivo = motivo;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -59,7 +62,9 @@ async function handleResponse(res: Response): Promise<void> {
     const code = typeof body.erro === 'string' ? body.erro : undefined;
     const motivo = typeof body.motivo === 'string' ? body.motivo : undefined;
     const generico = res.status === 401 ? 'Não autorizado' : `Erro ${res.status}`;
-    throw new ApiError(body.message || body.error || code || generico, res.status, code, motivo);
+    const ra = Number(res.headers?.get?.('retry-after')); // mocks de teste podem vir sem headers
+    const retryAfter = Number.isFinite(ra) && ra > 0 ? Math.ceil(ra) : undefined;
+    throw new ApiError(body.message || body.error || code || generico, res.status, code, motivo, retryAfter);
   }
 }
 

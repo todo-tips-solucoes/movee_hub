@@ -10,18 +10,10 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ApiError } from '@/lib/api-client';
-import { abrirConversaChat, listarSetoresChat, type SetorChat } from '@/lib/chat-externo';
+import { abrirConversaChat, erroAberturaChat, listarSetoresChat, type SetorChat } from '@/lib/chat-externo';
 import { AlertCircle, Chat, RefreshCw } from '@/components/ui/icons';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-
-function mensagemErro(e: unknown): string {
-  if (e instanceof ApiError) {
-    if (e.status === 429) return 'Muitas tentativas. Aguarde um instante e tente de novo.';
-    if (e.status === 502) return 'O chat não respondeu agora. Tente de novo.';
-  }
-  return 'Não foi possível abrir o chat. Tente de novo.';
-}
 
 function Setores() {
   const setorParam = Number(useSearchParams().get('setor'));
@@ -32,6 +24,7 @@ function Setores() {
   const [abrindo, setAbrindo] = useState<number | null>(null);
   const emCurso = useRef(false); // trava síncrona: dois toques no mesmo tick não disparam dois POSTs
   const autoAberto = useRef(false);
+  const esperarAte = useRef(0); // CMV no limite de entradas: segura novos toques até o Retry-After passar
 
   const carregar = useCallback(async () => {
     setSetores(null);
@@ -51,6 +44,11 @@ function Setores() {
 
   const abrir = useCallback(async (id: number) => {
     if (emCurso.current) return;
+    const falta = Math.ceil((esperarAte.current - Date.now()) / 1000);
+    if (falta > 0) {
+      setErro(`Muitas conversas novas agora. Tente de novo em ${falta} segundos.`);
+      return;
+    }
     emCurso.current = true;
     setAbrindo(id);
     setErro(null);
@@ -61,7 +59,9 @@ function Setores() {
       window.history.replaceState(null, '', '/chat');
       window.location.assign(url);
     } catch (e) {
-      setErro(mensagemErro(e));
+      const { texto, esperaSeg } = erroAberturaChat(e);
+      esperarAte.current = Date.now() + esperaSeg * 1000;
+      setErro(texto);
       setAbrindo(null);
       emCurso.current = false;
     }

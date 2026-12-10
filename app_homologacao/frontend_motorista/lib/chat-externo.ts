@@ -3,7 +3,22 @@
  * O link da conversa (`?c=&h=`) vem do backend por setor e por sessão; nada dele vive no bundle.
  * Antes de navegar, a URL devolvida é validada (fail-closed): o app nunca leva o motorista a outro host.
  */
-import { api } from './api-client.ts';
+import { api, ApiError } from './api-client.ts';
+
+/**
+ * Falha ao abrir a conversa → texto para o motorista e quantos segundos esperar antes de tentar de novo.
+ * `CMV_OCUPADO` = o CMV recusou por limite de entradas (só a 1ª conversa de cada setor gasta entrada):
+ * a tela segura novos toques até `esperaSeg` passar, para não gastar mais tentativas contra o limite.
+ */
+export function erroAberturaChat(e: unknown): { texto: string; esperaSeg: number } {
+  if (e instanceof ApiError && e.status === 429 && e.code === 'CMV_OCUPADO') {
+    const s = e.retryAfter ?? 30;
+    return { texto: `Muitas conversas novas agora. Tente de novo em ${s} segundos.`, esperaSeg: s };
+  }
+  if (e instanceof ApiError && e.status === 429) return { texto: 'Muitas tentativas. Aguarde um instante e tente de novo.', esperaSeg: 0 };
+  if (e instanceof ApiError && e.status === 502) return { texto: 'O chat não respondeu agora. Tente de novo.', esperaSeg: 0 };
+  return { texto: 'Não foi possível abrir o chat. Tente de novo.', esperaSeg: 0 };
+}
 
 export interface SetorChat {
   id: number;
