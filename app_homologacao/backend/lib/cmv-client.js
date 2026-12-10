@@ -120,7 +120,7 @@ function segundosDeEspera(headers) {
 function classificar(status, headers) {
   if (status === 429) return Object.assign(new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 429), { retryAfter: segundosDeEspera(headers) });
   if (status === 401 || status === 403) return new CmvErro('indisponivel', 'CREDENCIAL_RECUSADA', status);
-  if (status === 429 || status >= 500) return new CmvErro('indisponivel', 'CMV_INDISPONIVEL', status);
+  if (status >= 500) return new CmvErro('indisponivel', 'CMV_INDISPONIVEL', status);
   return new CmvErro('negocio', 'CMV_RECUSOU', status);
 }
 
@@ -155,6 +155,11 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       });
     } catch {
       return falhar(operacao, new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
+    }
+    // Mede o limitador da página de entrada (5/janela por IP; janela desconhecida): só números, cru, sem o teto de 60 s.
+    if (res.headers?.get?.('ratelimit-limit') != null) {
+      const n = (k) => (/^\d{1,7}$/.test(String(res.headers.get(k) ?? '').trim()) ? String(res.headers.get(k)).trim() : '-');
+      log.info(`[cmv] limite operacao=${operacao} status=${res.status} restante=${n('ratelimit-remaining')} reset=${n('ratelimit-reset')}`);
     }
     if (aceita404 && res.status === 404) return null;
     if (res.status < 200 || res.status > 299) {

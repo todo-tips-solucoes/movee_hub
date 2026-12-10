@@ -5,7 +5,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { urlConversaValida } from './chat-externo.ts';
+import { erroAberturaChat, urlConversaValida } from './chat-externo.ts';
+import { ApiError } from './api-client.ts';
 
 const OK = 'https://app.chatmasterveloz.com/chat/index.html?c=abc&h=def&api=https%3A%2F%2Fx.invalid';
 
@@ -48,4 +49,16 @@ test('urlConversaValida: c e h obrigatorios e nao vazios -> senao null', () => {
   assert.equal(urlConversaValida(`${base}?h=b`), null);
   assert.equal(urlConversaValida(`${base}?c=&h=b`), null);
   assert.equal(urlConversaValida(`${base}?c=a&h=`), null);
+});
+
+test('erroAberturaChat: CMV_OCUPADO espera o Retry-After (padrão 30 s); demais erros não seguram toques', () => {
+  assert.deepEqual(erroAberturaChat(new ApiError('x', 429, 'CMV_OCUPADO', undefined, 45)), {
+    texto: 'Muitas conversas novas agora. Tente de novo em 45 segundos.', esperaSeg: 45,
+  });
+  assert.equal(erroAberturaChat(new ApiError('x', 429, 'CMV_OCUPADO')).esperaSeg, 30);
+  assert.deepEqual(erroAberturaChat(new ApiError('x', 429, 'LIMITE_EXCEDIDO', undefined, 600)), {
+    texto: 'Muitas tentativas. Aguarde um instante e tente de novo.', esperaSeg: 0,
+  });
+  assert.equal(erroAberturaChat(new ApiError('x', 502)).esperaSeg, 0);
+  assert.equal(erroAberturaChat(new Error('rede')).texto, 'Não foi possível abrir o chat. Tente de novo.');
 });
