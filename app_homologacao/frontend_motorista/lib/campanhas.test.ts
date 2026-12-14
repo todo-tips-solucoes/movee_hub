@@ -26,7 +26,7 @@ import {
   textoComeca,
   estadoDoItem,
   estadoTela,
-  foraDoTop10,
+  textoForaDoTop,
   turnosFaltantes,
   resumoPublico,
   fmt1,
@@ -45,6 +45,7 @@ import type { CampanhaItem, CampanhaTela, MinhaLinha } from './campanhas-api.ts'
 const eu = (o: Partial<MinhaLinha> = {}): MinhaLinha => ({
   situacao: 'classificado',
   posicao: 7,
+  foraDoTop: false,
   posicaoAnterior: 10,
   nota: 90.1,
   turnos: 18,
@@ -57,7 +58,7 @@ const eu = (o: Partial<MinhaLinha> = {}): MinhaLinha => ({
   aceitas: 176,
   completadas: 169,
   acima: { nome: 'Aline R.', nota: 90.6 },
-  premio: { tipo: 'dinheiro', descricao: 'R$ 100 no repasse' },
+  premio: { id: 1, tipo: 'dinheiro', descricao: 'R$ 100 no repasse' },
   entregueEm: null,
   ...o,
 });
@@ -65,7 +66,7 @@ const eu = (o: Partial<MinhaLinha> = {}): MinhaLinha => ({
 const tela = (o: Partial<CampanhaTela> = {}): CampanhaTela => ({
   campanha: {
     id: 12, nome: 'Rei do Jantar', descricao: 'd', situacao: 'em_andamento',
-    dataInicio: '2026-11-10', dataFim: '2026-11-30', dataPremio: null, pracas: ['SAO PAULO'], turnos: ['JANTAR'], modais: ['MOTO'],
+    dataInicio: '2026-11-10', dataFim: '2026-11-30', dataPremio: null, pracas: ['SAO PAULO'], modais: ['MOTO'],
     minTurnos: 5, pesos: { aceitacao: 30, conclusao: 30, tempo: 20, pedidos: 20 },
     cortes: { aceitacao: 0.8, conclusao: 0.9, tempo: null, pedidos: null }, dadosAte: '2026-11-21', fechadaEm: null,
   },
@@ -73,6 +74,7 @@ const tela = (o: Partial<CampanhaTela> = {}): CampanhaTela => ({
   eu: eu(),
   lider: { pedidos: 412 },
   top10: [{ posicao: 1, nome: 'Marcos V.', nota: 97.3, souEu: false }],
+  topN: 20,
   ...o,
 });
 
@@ -80,7 +82,7 @@ const AGORA = Date.parse('2026-11-22T10:00:00-03:00');
 
 const item = (o: Partial<CampanhaItem> = {}): CampanhaItem => ({
   id: 1, nome: 'x', situacao: 'em_andamento', dataInicio: '2026-11-01', dataFim: '2026-11-30',
-  minhaPosicao: null, minhaSituacao: null, naZonaPremio: false, ...o,
+  minhaPosicao: null, minhaSituacao: null, naZonaPremio: false, foraDoTop: false, topN: 20, ...o,
 });
 
 test('rótulos iguais aos da Performance', () => {
@@ -173,6 +175,10 @@ test('escolherCampanha: 1) em andamento — melhor posição; sem posição, ter
   assert.equal(escolherCampanha([a, c, b], AGORA)?.id, 2);
   const d = item({ id: 4, dataFim: '2026-12-10' });
   assert.equal(escolherCampanha([d, c], AGORA)?.id, 3);
+  // fora do Top N (sem posição no payload): depois de qualquer posição, antes de quem não classificou
+  const fora = item({ id: 5, minhaSituacao: 'classificado', foraDoTop: true, dataFim: '2026-12-20' });
+  assert.equal(escolherCampanha([fora, a], AGORA)?.id, 1);
+  assert.equal(escolherCampanha([c, fora], AGORA)?.id, 5);
   // em andamento vence encerrada, agendada e apurando
   const enc = item({ id: 9, situacao: 'encerrada', minhaPosicao: 1, dataFim: '2026-11-20' });
   assert.equal(escolherCampanha([enc, item({ id: 8, situacao: 'agendada' }), d], AGORA)?.id, 4);
@@ -187,6 +193,9 @@ test('escolherCampanha: 2) encerrada com posição — dia 7 entra, dia 8 não',
   assert.equal(escolherCampanha([dia8], AGORA), null);
   assert.equal(escolherCampanha([semPos], AGORA), null);
   assert.equal(escolherCampanha([dia8, dia7, semPos], AGORA)?.id, 1);
+  // classificado fora do Top N também tem resultado a mostrar
+  const fora = item({ id: 7, situacao: 'encerrada', minhaSituacao: 'classificado', foraDoTop: true, dataFim: '2026-11-21' });
+  assert.equal(escolherCampanha([dia7, fora], AGORA)?.id, 7);
   // a mais recente vence
   const rec = item({ id: 4, situacao: 'encerrada', minhaPosicao: 5, dataFim: '2026-11-20' });
   assert.equal(escolherCampanha([dia7, rec], AGORA)?.id, 4);
@@ -219,6 +228,9 @@ test('estados do item e da tela', () => {
   assert.equal(estadoDoItem(item({ minhaSituacao: 'abaixo_corte' })), 'abaixo_corte');
   assert.equal(estadoDoItem(item({ minhaSituacao: 'sem_minimo' })), 'sem_minimo');
   assert.equal(estadoDoItem(item()), 'sem_linha');
+  assert.equal(estadoDoItem(item({ minhaSituacao: 'classificado', minhaPosicao: null, foraDoTop: true })), 'classificado');
+  assert.equal(estadoDoItem(item({ minhaSituacao: 'classificado', minhaPosicao: null, foraDoTop: false })), 'sem_linha');
+  assert.equal(estadoTela(tela({ eu: eu({ posicao: null, posicaoAnterior: null, acima: null, foraDoTop: true }) })), 'classificado');
   assert.equal(estadoTela(tela()), 'classificado');
   assert.equal(estadoTela(tela({ eu: null })), 'sem_linha');
   assert.equal(estadoTela(tela({ eu: eu({ situacao: 'abaixo_corte', posicao: null }) })), 'abaixo_corte');
@@ -226,10 +238,10 @@ test('estados do item e da tela', () => {
   assert.equal(estadoTela(enc), 'encerrada');
 });
 
-test('foraDoTop10 e turnosFaltantes', () => {
-  assert.equal(foraDoTop10(tela({ eu: eu({ posicao: 25 }) })), true);
-  assert.equal(foraDoTop10(tela({ eu: eu({ posicao: 7 }), top10: [{ posicao: 7, nome: 'Você', nota: 90.1, souEu: true }] })), false);
-  assert.equal(foraDoTop10(tela({ eu: null })), false);
+test('textoForaDoTop e turnosFaltantes', () => {
+  assert.equal(textoForaDoTop(20), 'Você está fora dos 20 primeiros');
+  assert.equal(textoForaDoTop(20, true), 'Você ficou fora dos 20 primeiros');
+  assert.equal(textoForaDoTop(15), 'Você está fora dos 15 primeiros');
   assert.equal(turnosFaltantes(5, 3), 2);
   assert.equal(turnosFaltantes(5, 9), 0);
 });
@@ -237,7 +249,9 @@ test('foraDoTop10 e turnosFaltantes', () => {
 test('formatação', () => {
   assert.equal(fmt1(90.06), '90,1');
   assert.equal(fmtPct(0.882), '88,2%');
-  assert.equal(resumoPublico(tela().campanha), 'JANTAR · SAO PAULO · só moto · 10 a 30/11');
+  assert.equal(resumoPublico(tela().campanha), 'SAO PAULO · só moto · 10 a 30/11');
+  // turnos que um payload antigo ainda mande não aparecem
+  assert.equal(resumoPublico({ ...tela().campanha, turnos: ['JANTAR'] } as CampanhaTela['campanha']), 'SAO PAULO · só moto · 10 a 30/11');
 });
 
 test('iniciais, textoCortes, textoDadosAte', () => {

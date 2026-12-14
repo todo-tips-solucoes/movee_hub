@@ -18,6 +18,7 @@ import {
   linhaTurno,
   ordinal,
   rankingExtrato,
+  textoForaDoTop,
   textoStatusPremio,
   textoTurnoValido,
   textoVariacao,
@@ -44,7 +45,7 @@ export function TelaExtrato({ t, hero }: { t: ExtratoTela; hero: ReactNode }) {
     <main className="flex min-h-dvh flex-col bg-muted/40 pb-10">
       {hero}
       <div className="relative mx-auto -mt-12 flex w-full max-w-md flex-col gap-4 px-4">
-        {eu && eu.situacao === 'classificado' && eu.posicao != null ? (
+        {eu && eu.situacao === 'classificado' && (eu.posicao != null || eu.foraDoTop) ? (
           <section aria-label="Meu extrato" className={cn(cartao, 'flex flex-col gap-3.5', sombra)}>
             <PosicaoEExtrato t={t} />
             <p className="text-[13px] font-semibold">
@@ -85,7 +86,7 @@ export function TelaExtrato({ t, hero }: { t: ExtratoTela; hero: ReactNode }) {
         )}
 
         <PodioExtrato podio={r.podio} />
-        <TopExtrato resto={r.resto} />
+        <TopExtrato resto={r.resto} topN={t.topN} />
         <Turnos campanhaId={c.id} />
 
         <section aria-labelledby="rg" className={cn(cartao, 'mb-2 flex flex-col gap-2 px-4')}>
@@ -107,20 +108,25 @@ export function TelaExtrato({ t, hero }: { t: ExtratoTela; hero: ReactNode }) {
 
 function PosicaoEExtrato({ t }: { t: ExtratoTela }) {
   const eu = t.eu!;
-  const pos = eu.posicao as number;
-  const v = variacaoPosicao(eu.posicaoAnterior, pos);
-  const Icone = v.tipo === 'subiu' ? ArrowUp : v.tipo === 'desceu' ? ArrowDown : null;
+  // foraDoTop: o servidor não manda a posição — nada de "Nº" nem de "subiu/desceu".
+  const pos = eu.foraDoTop ? null : eu.posicao;
+  const v = pos != null ? variacaoPosicao(eu.posicaoAnterior, pos) : null;
+  const Icone = v?.tipo === 'subiu' ? ArrowUp : v?.tipo === 'desceu' ? ArrowDown : null;
   return (
     <div className="flex items-center gap-4">
       <div className="flex h-[84px] w-[84px] shrink-0 flex-col items-center justify-center rounded-full bg-muted">
-        <span className="tabular text-[32px] font-extrabold leading-none">{ordinal(pos)}</span>
+        {pos != null ? (
+          <span className="tabular text-[32px] font-extrabold leading-none">{ordinal(pos)}</span>
+        ) : (
+          <span className="text-[32px] font-extrabold leading-none text-muted-foreground" aria-hidden="true">—</span>
+        )}
       </div>
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-xs font-bold text-muted-foreground">Seu extrato na campanha</span>
         <span className="tabular text-3xl font-extrabold leading-none">{fmtReais(eu.valorCentavos)}</span>
-        <span className={cn('inline-flex items-center gap-1 text-xs font-bold', v.tipo === 'subiu' ? 'text-accent-foreground dark:text-success' : 'text-muted-foreground')}>
+        <span className={cn('inline-flex items-center gap-1 text-xs font-bold', v?.tipo === 'subiu' ? 'text-accent-foreground dark:text-success' : v ? 'text-muted-foreground' : 'text-foreground')}>
           {Icone && <Icone className="h-3.5 w-3.5" />}
-          {textoVariacao(v)}
+          {v ? textoVariacao(v) : textoForaDoTop(t.topN, t.campanha.situacao === 'encerrada')}
         </span>
       </div>
     </div>
@@ -158,12 +164,12 @@ function PodioExtrato({ podio }: { podio: Linha[] }) {
   );
 }
 
-function TopExtrato({ resto }: { resto: Linha[] }) {
+function TopExtrato({ resto, topN }: { resto: Linha[]; topN: number }) {
   if (!resto.length) return null;
   return (
     <section aria-labelledby="tp" data-testid="top10" className="overflow-hidden rounded-3xl bg-card py-2 text-card-foreground">
       <h2 id="tp" className="px-4 pb-1 pt-3 text-base font-extrabold">
-        Top 10
+        Top {topN}
       </h2>
       <p className="px-4 pb-2 text-xs text-muted-foreground">O valor de cada motorista é só dele: aqui aparecem só nome e posição.</p>
       <ol>

@@ -283,7 +283,7 @@ export const DIAS_RESULTADO_NA_INICIO = 7;
 /**
  * Campanha do card da Início, por prioridade:
  * 1. em andamento (melhor posição; sem posição, a que termina primeiro);
- * 2. encerrada com posição minha, fim há no máximo 7 dias (dia 7 entra, dia 8 não);
+ * 2. encerrada com posição minha (ou classificado fora do Top N), fim há no máximo 7 dias (dia 7 entra, dia 8 não);
  * 3. agendada (a que começa primeiro);
  * 4. apurando.
  */
@@ -292,14 +292,16 @@ export function escolherCampanha(itens: CampanhaItem[], agora: Date | number = D
   const ativas = itens.filter((c) => c.situacao === 'em_andamento');
   if (ativas.length) {
     return [...ativas].sort((a, b) => {
-      const pa = a.minhaPosicao ?? Infinity;
-      const pb = b.minhaPosicao ?? Infinity;
+      // Fora do Top N fica depois de qualquer posição visível e antes de quem não tem classificação.
+      const chave = (c: CampanhaItem) => c.minhaPosicao ?? (c.foraDoTop ? Number.MAX_SAFE_INTEGER : Infinity);
+      const pa = chave(a);
+      const pb = chave(b);
       return pa !== pb ? pa - pb : porFim(a, b);
     })[0];
   }
   const hoje = hojeSP(agora);
   const resultados = itens.filter(
-    (c) => c.situacao === 'encerrada' && c.minhaPosicao != null && diasEntre(c.dataFim, hoje) <= DIAS_RESULTADO_NA_INICIO,
+    (c) => c.situacao === 'encerrada' && (c.minhaPosicao != null || c.foraDoTop) && diasEntre(c.dataFim, hoje) <= DIAS_RESULTADO_NA_INICIO,
   );
   if (resultados.length) return [...resultados].sort((a, b) => porFim(b, a))[0];
   const agendadas = itens.filter((c) => c.situacao === 'agendada');
@@ -324,8 +326,9 @@ export function textoComeca(dataInicio: string, agora: Date | number = Date.now(
 export type EstadoMotorista = 'classificado' | 'abaixo_corte' | 'sem_minimo' | 'sem_modal' | 'sem_linha';
 
 /** Estado do motorista a partir da lista (card) — o detalhe é opcional. */
-export function estadoDoItem(c: Pick<CampanhaItem, 'minhaSituacao' | 'minhaPosicao'>): EstadoMotorista {
-  if (c.minhaSituacao === 'classificado' && c.minhaPosicao != null) return 'classificado';
+export function estadoDoItem(c: Pick<CampanhaItem, 'minhaSituacao' | 'minhaPosicao' | 'foraDoTop'>): EstadoMotorista {
+  // Fora do Top N segue classificado: só a posição exata não é mostrada.
+  if (c.minhaSituacao === 'classificado' && (c.minhaPosicao != null || c.foraDoTop)) return 'classificado';
   if (c.minhaSituacao === 'abaixo_corte') return 'abaixo_corte';
   if (c.minhaSituacao === 'sem_minimo') return 'sem_minimo';
   if (c.minhaSituacao === 'sem_modal') return 'sem_modal';
@@ -338,7 +341,7 @@ export function estadoTela(t: Pick<CampanhaTela, 'campanha' | 'eu'>): EstadoTela
   if (t.campanha.situacao === 'encerrada') return 'encerrada';
   const eu = t.eu;
   if (!eu) return 'sem_linha';
-  return estadoDoItem({ minhaSituacao: eu.situacao, minhaPosicao: eu.posicao });
+  return estadoDoItem({ minhaSituacao: eu.situacao, minhaPosicao: eu.posicao, foraDoTop: eu.foraDoTop });
 }
 
 /** Turnos que faltam para o mínimo (≥ 0). */
@@ -346,16 +349,14 @@ export function turnosFaltantes(minTurnos: number, turnos: number): number {
   return Math.max(0, minTurnos - turnos);
 }
 
-/** Classificado fora do top 10: ganha a linha separada "Você · Nº" no fim. */
-export function foraDoTop10(t: Pick<CampanhaTela, 'eu' | 'top10'>): boolean {
-  const eu = t.eu;
-  return !!eu && eu.situacao === 'classificado' && eu.posicao != null && !t.top10.some((l) => l.souEu);
+/** Texto no lugar da posição quando o servidor diz `foraDoTop` (a posição exata não vem). */
+export function textoForaDoTop(topN: number, encerrada = false): string {
+  return `Você ${encerrada ? 'ficou' : 'está'} fora dos ${topN} primeiros`;
 }
 
-/** "Jantar em SÃO PAULO · só moto · 10 a 30/11" a partir dos filtros da campanha. */
-export function resumoPublico(c: Pick<CampanhaTela['campanha'], 'pracas' | 'turnos' | 'modais' | 'dataInicio' | 'dataFim'>): string {
+/** "SÃO PAULO · só moto · 10 a 30/11" a partir dos filtros da campanha (os turnos não aparecem no app). */
+export function resumoPublico(c: Pick<CampanhaTela['campanha'], 'pracas' | 'modais' | 'dataInicio' | 'dataFim'>): string {
   const partes: string[] = [];
-  if (c.turnos?.length) partes.push(c.turnos.join(', '));
   if (c.pracas?.length) partes.push(c.pracas.join(', '));
   if (c.modais?.length) partes.push(`só ${c.modais.join(', ').toLowerCase()}`);
   const ini = c.dataInicio.slice(8, 10);
@@ -449,12 +450,12 @@ export function linhaTurno(t: TurnoExtrato): LinhaTurno {
 
 export interface RankingExtrato {
   podio: { posicao: number; nome: string; souEu: boolean }[];
-  /** 4º ao 10º. */
+  /** 4º ao Nº (Top N). */
   resto: { posicao: number; nome: string; souEu: boolean }[];
 }
 
 /**
- * X2: monta pódio/top 10 copiando SÓ posição e nome abreviado — qualquer campo extra
+ * X2: monta pódio/Top N copiando SÓ posição e nome abreviado — qualquer campo extra
  * que o servidor mandasse por engano (valor etc.) não chega à tela.
  */
 export function rankingExtrato(top10: LinhaTopExtrato[], posicaoEu: number | null): RankingExtrato {

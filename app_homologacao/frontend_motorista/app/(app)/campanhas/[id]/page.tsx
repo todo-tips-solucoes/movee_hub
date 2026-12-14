@@ -48,7 +48,6 @@ import {
   fmt1,
   fmtCortePct,
   fmtPct,
-  foraDoTop10,
   iniciais,
   ondeGanharMais,
   ordinal,
@@ -58,6 +57,7 @@ import {
   ROTULO_INDICADOR,
   textoCortes,
   textoDadosAte,
+  textoForaDoTop,
   textoOndeGanhar,
   textoVariacao,
   turnosFaltantes,
@@ -251,12 +251,19 @@ function Hero({ c }: { c: CampanhaDados }) {
 }
 
 function MinhaPosicao({ t, eu }: { t: CampanhaTela; eu: MinhaLinha }) {
-  const pos = eu.posicao as number;
+  // foraDoTop: o servidor não manda a posição — nada de "Nº" nem de "subiu/desceu".
+  const pos = eu.foraDoTop ? null : eu.posicao;
   const nota = eu.nota ?? 0;
-  const v = variacaoPosicao(eu.posicaoAnterior, pos);
+  const v = pos != null ? variacaoPosicao(eu.posicaoAnterior, pos) : null;
   const falta = faltamPontos(eu);
   const onde = ondeGanharMais(t.campanha.pesos, eu.notas, t.lider);
-  const IconeVar = v.tipo === 'subiu' ? ArrowUp : v.tipo === 'desceu' ? ArrowDown : null;
+  const IconeVar = v?.tipo === 'subiu' ? ArrowUp : v?.tipo === 'desceu' ? ArrowDown : null;
+  const dica =
+    pos === 1
+      ? 'Você está na liderança.'
+      : pos != null && falta != null && eu.acima
+        ? `Faltam ${pontosTexto(falta)} para passar ${eu.acima.nome} (${ordinal(pos - 1)}).`
+        : null;
 
   return (
     <section aria-label="Minha posição" className={cn(cartao, 'flex flex-col gap-3.5 shadow-[0_24px_48px_-28px_color-mix(in_oklab,var(--foreground)_55%,transparent)]')}>
@@ -266,7 +273,11 @@ function MinhaPosicao({ t, eu }: { t: CampanhaTela; eu: MinhaLinha }) {
           style={{ background: `conic-gradient(var(--warning) 0 ${Math.min(100, nota)}%, var(--muted) ${Math.min(100, nota)}% 100%)` }}
         >
           <div className="flex h-[70px] w-[70px] flex-col items-center justify-center rounded-full bg-card">
-            <span className="tabular text-[32px] font-extrabold leading-none">{ordinal(pos)}</span>
+            {pos != null ? (
+              <span className="tabular text-[32px] font-extrabold leading-none">{ordinal(pos)}</span>
+            ) : (
+              <span className="text-[32px] font-extrabold leading-none text-muted-foreground" aria-hidden="true">—</span>
+            )}
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-1">
@@ -275,35 +286,33 @@ function MinhaPosicao({ t, eu }: { t: CampanhaTela; eu: MinhaLinha }) {
           <span
             className={cn(
               'inline-flex items-center gap-1 text-xs font-bold',
-              v.tipo === 'subiu' ? 'text-accent-foreground dark:text-success' : 'text-muted-foreground',
+              v?.tipo === 'subiu' ? 'text-accent-foreground dark:text-success' : v ? 'text-muted-foreground' : 'text-foreground',
             )}
           >
             {IconeVar && <IconeVar className="h-3.5 w-3.5" />}
-            {textoVariacao(v)}
+            {v ? textoVariacao(v) : textoForaDoTop(t.topN)}
           </span>
         </div>
       </div>
 
-      <div
-        className={cn(
-          'flex items-start gap-2.5 rounded-2xl p-3 text-[13px] leading-snug',
-          eu.premio ? 'bg-accent text-accent-foreground' : 'bg-muted text-foreground',
-        )}
-      >
-        {eu.premio ? <Gift className="h-5 w-5 shrink-0" /> : <Trophy className="h-5 w-5 shrink-0" />}
-        <p>
-          {eu.premio && (
-            <>
-              <strong>Na zona de prêmio: {eu.premio.descricao}.</strong>{' '}
-            </>
+      {(eu.premio || dica) && (
+        <div
+          className={cn(
+            'flex items-start gap-2.5 rounded-2xl p-3 text-[13px] leading-snug',
+            eu.premio ? 'bg-accent text-accent-foreground' : 'bg-muted text-foreground',
           )}
-          {pos === 1
-            ? 'Você está na liderança.'
-            : falta != null && eu.acima
-              ? `Faltam ${pontosTexto(falta)} para passar ${eu.acima.nome} (${ordinal(pos - 1)}).`
-              : null}
-        </p>
-      </div>
+        >
+          {eu.premio ? <Gift className="h-5 w-5 shrink-0" /> : <Trophy className="h-5 w-5 shrink-0" />}
+          <p>
+            {eu.premio && (
+              <>
+                <strong>Na zona de prêmio: {eu.premio.descricao}.</strong>{' '}
+              </>
+            )}
+            {dica}
+          </p>
+        </div>
+      )}
 
       {onde && (
         <p className="flex items-start gap-2.5 text-[13px] leading-snug">
@@ -518,25 +527,29 @@ function LinhaRanking({ pos, nome, nota, destaque }: { pos: string; nome: string
 }
 
 function Top10({ t }: { t: CampanhaTela }) {
-  // O pódio já mostra 1º–3º; a lista segue do 4º ao 10º (protótipo AppCampanha).
+  // O pódio já mostra 1º–3º; a lista segue do 4º ao Nº (Top N vem do servidor).
   const resto = t.top10.filter((l) => l.posicao > 3);
-  const fora = foraDoTop10(t);
+  const fora = !!t.eu?.foraDoTop;
   if (!resto.length && !fora) return null;
   return (
     <section aria-labelledby="tp" className="overflow-hidden rounded-3xl bg-card py-2 text-card-foreground">
       <h2 id="tp" className="px-4 pb-2 pt-3 text-base font-extrabold">
-        Top 10
+        Top {t.topN}
       </h2>
       <ol>
         {resto.map((l) => (
           <LinhaRanking key={l.posicao} pos={ordinal(l.posicao)} nome={l.souEu ? 'Você' : l.nome} nota={l.nota} destaque={l.souEu} />
         ))}
-        {fora && t.eu && (
+        {fora && (
           <li aria-hidden="true" className="border-t border-dashed border-border px-4 py-1 text-center text-xs text-muted-foreground">
             ···
           </li>
         )}
-        {fora && t.eu && <LinhaRanking pos={ordinal(t.eu.posicao as number)} nome={`Você · ${ordinal(t.eu.posicao as number)}`} nota={t.eu.nota ?? 0} destaque />}
+        {fora && (
+          <li aria-current="true" className="border-t border-warning bg-warning/20 px-4 py-3 text-sm font-bold">
+            {textoForaDoTop(t.topN)}
+          </li>
+        )}
       </ol>
     </section>
   );
@@ -648,9 +661,11 @@ function dadosPremio(eu: MinhaLinha & { premio: NonNullable<MinhaLinha['premio']
 
 function Encerrada({ t }: { t: CampanhaTela }) {
   const { campanha: c, eu } = t;
-  const classificado = !!eu && eu.situacao === 'classificado' && eu.posicao != null;
+  const fora = !!eu?.foraDoTop;
+  const classificado = !!eu && eu.situacao === 'classificado' && (eu.posicao != null || fora);
   const premio = classificado ? eu.premio : null;
-  const premioFaixa = premio && eu ? t.premios.find((p) => eu.posicao! >= p.posicaoDe && eu.posicao! <= p.posicaoAte) : undefined;
+  // A faixa vem pelo id que o servidor manda (0141): fora do Top N não há posição para procurar.
+  const premioFaixa = premio ? t.premios.find((p) => p.id === premio.id) : undefined;
   const lista = t.top10.slice(0, 5);
   const euForaLista = classificado && !lista.some((l) => l.souEu);
 
@@ -684,9 +699,10 @@ function Encerrada({ t }: { t: CampanhaTela }) {
         {classificado && eu ? (
           <>
             <h1 className="font-display text-3xl font-extrabold leading-tight">
-              Você ficou em {ordinal(eu.posicao as number)} lugar{premio ? '!' : ''}
+              {fora ? (premio ? 'Ganhou prêmio!' : textoForaDoTop(t.topN, true)) : `Você ficou em ${ordinal(eu.posicao as number)} lugar${premio ? '!' : ''}`}
             </h1>
             <p className="text-[15px] leading-relaxed opacity-85">
+              {fora && premio && `${textoForaDoTop(t.topN, true)}. `}
               Nota {fmt1(eu.nota ?? 0)}.
               {!premio && ' Obrigado por rodar com a gente nesta campanha.'}
             </p>
@@ -738,7 +754,10 @@ function Encerrada({ t }: { t: CampanhaTela }) {
                 <span className="tabular text-sm font-extrabold">{fmt1(l.nota)}</span>
               </li>
             ))}
-            {euForaLista && eu && (
+            {euForaLista && fora && (
+              <li className="border-t border-dashed border-border bg-warning/20 px-4 py-2.5 text-sm font-bold">{textoForaDoTop(t.topN, true)}</li>
+            )}
+            {euForaLista && !fora && eu && (
               <li className="flex items-center gap-2.5 border-t border-dashed border-border bg-warning/20 px-4 py-2.5">
                 <span className="tabular flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full bg-secondary px-1 text-xs font-extrabold text-secondary-foreground">{eu.posicao}</span>
                 <span className="min-w-0 flex-1 text-sm font-bold">Você · {ordinal(eu.posicao as number)}</span>

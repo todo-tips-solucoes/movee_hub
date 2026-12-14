@@ -33,6 +33,7 @@
 #   CAMP_NEG=c1        -> (0133/C1) a coluna descarte_turno_min e recriada SEM a migracao de dado das fechadas (prova: o check C1 da 1a aplicacao deve FALHAR)
 #   CAMP_NEG=desconsiderar -> (0134) predicado unico de turno desconsiderado SEMPRE vazio, aplicado depois da reaplicacao da 0134 (prova: os checks 0134 de nota/extrato/lista devem FALHAR)
 #   CAMP_NEG=retroativa -> (0135) lancar volta ao corpo da 0133 (fim < hoje recusa), aplicado depois da reaplicacao da 0135 (prova: os checks 0135 de fim recente/limite 92 devem FALHAR)
+#   CAMP_NEG=top20     -> (0141) hub_campanha_app_top_n() devolve 1000 (prova: os checks 0141 de corte devem FALHAR)
 #   CAMP_NEG=escopo    -> remove a policy de escopo de "Campanha" (prova (b): a leitura direta vaza)
 #   CAMP_NEG=excluir   -> (so na secao 0128) remove a checagem de lancada_em de hub_campanha_excluir E desliga o gatilho de DELETE
 #                         (0128: sem os DOIS, a lancada nao e apagada; so a RPC sem o gatilho daria o mesmo token)
@@ -1476,6 +1477,60 @@ rpc $ADM12 $E9012 9012 "SELECT hub_campanha_lancar($RT4);" >/dev/null
 check "0135: retroativa (nota sem categorias, fim = hoje-3 = 03/09, dado ate 03/09) lancada fica apurando, NAO fechada" "$(own "SELECT hub_campanha_situacao(c)||'|'||(fechada_em IS NULL)::text FROM \"Campanha\" c WHERE id=$RT4")" "apurando|true"
 rpc $ADM12 $E9012 9012 "SELECT hub_campanhas_recalcular_ativas(9012);" >/dev/null
 check "0135: o recalculo das ativas (a cada importacao) fecha a retroativa e gera os vencedores (3 premiados)" "$(own "SELECT (fechada_em IS NOT NULL)::text||'|'||(SELECT count(*) FROM \"CampanhaVencedor\" WHERE campanha_id=$RT4) FROM \"Campanha\" WHERE id=$RT4")" "true|3"
+
+# ==== 0141: o app so ve o Top 20; do 21o em diante nenhuma posicao exata; sem nomes de turno ====
+# Campanha propria (visivel, 9008) lancada no "hoje" corrente do driver; ranking FABRICADO: 25 classificados (notas 99..75), o 18o veio do 23o (anterior > 20),
+# e 2 abaixo do corte com posicao hipotetica 22 e 3. Sem recalculo depois (o seed e o ranking).
+# as secoes acima reaplicam 0132/0133 (idempotencia) e trazem de volta o corpo antigo: reaplicar a 0141 aqui, 2x
+for i in 1 2; do
+  R10="$(psql_relaxed -v ON_ERROR_STOP=1 -q -f - < "$HUB_DIR/migrations/0141_campanhas_app_top20.sql" 2>&1 | grep -c ERROR)"
+  check "migration 0141 reaplicada ($i) sem erro" "$R10" "0"
+done
+hoje 2027-09-08; hora 09:00
+TOPC="$(sal9 NULL "$(body 'Top20 app' 2027-09-08 2027-09-30 null null null 1 100 0 0 0 "$NOCUT" | jq -c '.visivelApp=true')")"
+check "0141: seed — campanha criada e lancada" "$(printf '%s' "$TOPC" | grep -cE '^[0-9]+$')|$(tok "$(rpc $ADM9 $E9008 9008 "SELECT hub_campanha_lancar($TOPC);")")" "1|"
+psql_t -q -v ON_ERROR_STOP=1 <<SQL || { echo "FAIL: seed 0141"; exit 1; }
+INSERT INTO "ContaMotorista" (cnpj_prestador, nome)
+  SELECT '9141'||lpad(i::text,10,'0'), 'Top Motorista '||i FROM generate_series(1,27) i;
+INSERT INTO "Entregador" (id_empresa, id_externo, nome, motorista_id)
+  SELECT 9008, gen_random_uuid(), 'Top Motorista '||i, (SELECT id FROM "ContaMotorista" WHERE cnpj_prestador='9141'||lpad(i::text,10,'0'))
+  FROM generate_series(1,27) i;
+DELETE FROM "CampanhaRanking" WHERE campanha_id = $TOPC;
+INSERT INTO "CampanhaRanking" (campanha_id, entregador_id, id_empresa, turnos, ofertadas, aceitas, completadas, pedidos,
+                               nota, nota_hipotetica, posicao, posicao_anterior, posicao_hipotetica, situacao)
+  SELECT $TOPC, e.id, 9008, 5, 10, 10, 10, 10,
+         CASE WHEN i <= 25 THEN 100 - i END, CASE WHEN i = 26 THEN 50 WHEN i = 27 THEN 98 END,
+         CASE WHEN i <= 25 THEN i END, CASE WHEN i = 18 THEN 23 WHEN i <= 25 THEN i END,
+         CASE WHEN i = 26 THEN 22 WHEN i = 27 THEN 3 END,
+         CASE WHEN i <= 25 THEN 'classificado' ELSE 'abaixo_corte' END
+  FROM generate_series(1,27) i JOIN "Entregador" e ON e.nome = 'Top Motorista '||i AND e.id_empresa = 9008;
+SQL
+if [ "${CAMP_NEG:-}" = top20 ]; then
+  own "CREATE OR REPLACE FUNCTION hub_campanha_app_top_n() RETURNS int LANGUAGE sql IMMUTABLE AS \$\$ SELECT 1000 \$\$;" >/dev/null
+  [ "$(own "SELECT hub_campanha_app_top_n()")" = 1000 ] || { echo "ABORTA: reversao top20 nao aplicou — controle OCO"; exit 1; }
+  echo "NEG top20: hub_campanha_app_top_n() devolve 1000 (conferido)"
+fi
+TC() { echo "9141$(printf '%010d' "$1")"; }
+J1="$(app "$(TC 1)" "SELECT hub_motorista_campanha($TOPC);")"; J18="$(app "$(TC 18)" "SELECT hub_motorista_campanha($TOPC);")"
+J20="$(app "$(TC 20)" "SELECT hub_motorista_campanha($TOPC);")"; J21="$(app "$(TC 21)" "SELECT hub_motorista_campanha($TOPC);")"
+J25="$(app "$(TC 25)" "SELECT hub_motorista_campanha($TOPC);")"
+J26="$(app "$(TC 26)" "SELECT hub_motorista_campanha($TOPC);")"; J27="$(app "$(TC 27)" "SELECT hub_motorista_campanha($TOPC);")"
+check "0141: top10 do app traz exatamente o Top 20 (1..20) e topN=20" "$(printf '%s' "$J1" | jq -c '[(.top10|map(.posicao)), .topN]')" "[[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20],20]"
+check "0141: o 20o ve a propria posicao (dentro do Top)" "$(printf '%s' "$J20" | jq -c '[.eu.posicao, .eu.foraDoTop]')" "[20,false]"
+check "0141: o 21o: foraDoTop e posicao/anterior/acima nulos" "$(printf '%s' "$J21" | jq -c '[.eu.foraDoTop, .eu.posicao, .eu.posicaoAnterior, .eu.acima]')" "[true,null,null,null]"
+check "0141: o 21o: nenhum numero 21 em lugar nenhum do proprio bloco (varredura do JSON inteiro de eu)" "$(printf '%s' "$J21" | jq -c '[.eu|..|numbers]|index(21)')" "null"
+check "0141: o 25o: nenhum numero 25 no bloco eu e ninguem alem do 20o no ranking" "$(printf '%s' "$J25" | jq -c '[([.eu|..|numbers]|index(25)), (.top10|map(.posicao)|max), .eu.foraDoTop]')" "[null,20,true]"
+check "0141: o 18o (veio do 23o) ve a posicao mas NAO a anterior > 20" "$(printf '%s' "$J18" | jq -c '[.eu.posicao, .eu.posicaoAnterior, .eu.foraDoTop]')" "[18,null,false]"
+check "0141: abaixo do corte: hipotetica 22 some, hipotetica 3 aparece; nenhum dos dois e foraDoTop" "$(printf '%s' "$J26" | jq -c '[.eu.posicaoHipotetica, .eu.foraDoTop]')|$(printf '%s' "$J27" | jq -c '[.eu.posicaoHipotetica, .eu.foraDoTop]')" "[null,false]|[3,false]"
+# o id e lido ANTES do pipe: dentro dele o docker exec do own() consome o stdin que era do jq
+F1="$(own "SELECT id FROM \"CampanhaPremio\" WHERE campanha_id=$TOPC AND 1 BETWEEN posicao_de AND posicao_ate")"
+check "0141: eu.premio traz o id da faixa (o app acha a foto pela faixa, nao pela posicao)" "$(printf '%s' "$J1" | jq -c --argjson f "$F1" '.eu.premio.id == $f')" "true"
+check "0141: payload do app sem os nomes de turno (campanha.turnos ausente), pracas e modais seguem" "$(printf '%s' "$J1" | jq -c '.campanha|[has("turnos"), has("pracas"), has("modais")]')" "[false,true,true]"
+L20="$(app "$(TC 20)" "SELECT hub_motorista_campanhas();" | jq -c --argjson id $TOPC '.[]|select(.id==$id)|[.minhaPosicao,.foraDoTop,.topN]')"
+L21="$(app "$(TC 21)" "SELECT hub_motorista_campanhas();" | jq -c --argjson id $TOPC '.[]|select(.id==$id)|[.minhaPosicao,.foraDoTop,.topN]')"
+check "0141/lista: o 20o tem minhaPosicao=20; o 21o tem minhaPosicao nula e foraDoTop" "$L20|$L21" "[20,false,20]|[null,true,20]"
+check "0141/hub: o painel segue vendo os 25 classificados (o corte e so do app)" "$(rpc $ADM9 $E9008 9008 "SELECT count(*) FROM hub_campanha_ranking($TOPC,'classificado',100,0);")" "25"
+check "0141: hub_campanha_app_top_n nao altera privilegios das RPCs do app (authenticated executa as duas)" "$(own "SELECT has_function_privilege('authenticated','hub_motorista_campanha(integer)','EXECUTE')::text||has_function_privilege('authenticated','hub_motorista_campanhas()','EXECUTE')::text")" "truetrue"
 
 echo "===================================================================="
 echo "CAMPANHAS-DB${CAMP_NEG:+ (controle negativo: $CAMP_NEG)}: PASS=$passes FAIL=$fails"
