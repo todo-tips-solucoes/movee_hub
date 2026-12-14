@@ -23,6 +23,12 @@ const OBSERVACAO_MAX = 500;
 const DATA_PISO = '2024-01-01';
 /** Guard-rail de digitação (dec-026), não limite de negócio. Em centavos. */
 const TETO_CENTAVOS = 500000;
+/** Prêmio cadastrado na campanha (0139): sem teto de negócio; o limite é o int4 de "CampanhaPremio".valor_centavos. */
+const PREMIO_MAX_CENTAVOS = 2147483647;
+/** Teto por linha do PREMIO_CAMPANHA na PLANILHA (decisão do operador 2026-12-14): alto, mas existe — a linha é
+ * digitada e nada a confere contra um vencedor. O prêmio cadastrado na campanha não passa por aqui. */
+const TETO_PREMIO_PLANILHA_CENTAVOS = 10000000;
+const tetoDoTipo = (tipo) => (tipo === 'PREMIO_CAMPANHA' ? TETO_PREMIO_PLANILHA_CENTAVOS : TETO_CENTAVOS);
 const TIPOS = ['ADIANTAMENTO', 'AJUSTE_CREDITO', 'PREMIO_CAMPANHA'];
 
 class LancamentoExternoParseError extends Error {
@@ -79,7 +85,7 @@ function lerData(cel, date1904) {
 }
 
 /** @returns {{centavos:number}|{motivo:string}} */
-function lerValor(cel) {
+function lerValor(cel, teto) {
   let n;
   let txt;
   if (typeof cel === 'number') {
@@ -98,27 +104,27 @@ function lerValor(cel) {
   if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) return { motivo: 'VALOR_FRACAO_DE_CENTAVO' };
   const centavos = paraCentavos(txt);
   if (centavos <= 0) return { motivo: 'VALOR_INVALIDO' };
-  if (centavos > TETO_CENTAVOS) return { motivo: 'VALOR_ACIMA_DO_TETO' };
+  if (centavos > teto) return { motivo: 'VALOR_ACIMA_DO_TETO' };
   return { centavos };
 }
 
 /**
  * @param {Buffer} buffer
- * @param {{hoje?: string}} [opts] `hoje` = 'YYYY-MM-DD' (injetável para teste).
+ * @param {{hoje?: string, tipo?: string}} [opts] `hoje` = 'YYYY-MM-DD' (injetável para teste); `tipo` escolhe o teto.
  * @returns {{validas: Array<{i:number,linha:number,cnpj:string,data:string,valor:string,obs:string|null}>,
  *            recusadas: Array<{i:number,motivo:string}>, date1904: boolean|null}}
  * Lança `LancamentoExternoParseError` para erro de ARQUIVO (nada é aplicado).
  */
-function lerLancamentos(buffer, { hoje = hojeSaoPaulo() } = {}) {
+function lerLancamentos(buffer, { hoje = hojeSaoPaulo(), tipo } = {}) {
   const { linhas, numeros, date1904 } = lerPlanilha(buffer, {
     cabecalhoEsperado: CABECALHO_ESPERADO, maxLinhas: MAX_LINHAS, erro: parseErro, cabecalhoTolerante: true, areaReal: true,
   });
-  return interpretarLinhas(linhas, date1904, hoje, numeros);
+  return interpretarLinhas(linhas, date1904, hoje, numeros, tetoDoTipo(tipo));
 }
 
 /** Separado para o epoch ilegível (`date1904 === null`) ser testável: o SheetJS
  * sempre popula o campo num XLSX real, então o ramo só se alcança por aqui. */
-function interpretarLinhas(linhas, date1904, hoje, numeros) {
+function interpretarLinhas(linhas, date1904, hoje, numeros, teto = TETO_CENTAVOS) {
   const limite = maisUmDia(hoje);
   const validas = [];
   const recusadas = [];
@@ -145,7 +151,7 @@ function interpretarLinhas(linhas, date1904, hoje, numeros) {
     if (dt.motivo) return recusa(dt.motivo);
     if (dt.iso < DATA_PISO || dt.iso > limite) return recusa('DATA_FORA_DA_FAIXA');
 
-    const v = lerValor(cel(2));
+    const v = lerValor(cel(2), teto);
     if (v.motivo) return recusa(v.motivo);
 
     const obsTxt = String(cel(4)).trim();
@@ -171,6 +177,6 @@ function contarPorMotivo(motivos) {
 }
 
 module.exports = {
-  LancamentoExternoParseError, CABECALHO_ESPERADO, MAX_LINHAS, TETO_CENTAVOS, TIPOS,
+  LancamentoExternoParseError, CABECALHO_ESPERADO, MAX_LINHAS, TETO_CENTAVOS, PREMIO_MAX_CENTAVOS, TETO_PREMIO_PLANILHA_CENTAVOS, TIPOS, tetoDoTipo,
   lerLancamentos, interpretarLinhas, contarPorMotivo,
 };

@@ -6,7 +6,7 @@
  * Os mesmos limites moram em CHECK/RPC no banco; aqui é a primeira linha de defesa.
  */
 const XLSX = require('xlsx');
-const { CABECALHO_ESPERADO, TETO_CENTAVOS } = require('./lancamento-externo');
+const { CABECALHO_ESPERADO, PREMIO_MAX_CENTAVOS } = require('./lancamento-externo');
 
 const IMAGEM_MAX_BYTES = 512000;
 const SITUACOES_CAMPANHA = ['rascunho', 'agendada', 'em_andamento', 'apurando', 'encerrada', 'cancelada'];
@@ -213,7 +213,7 @@ function validarFormulario(corpo) {
     if (tam(desc) < 1 || tam(desc) > 200) return falha(c('descricao'));
     let valor = null;
     if (p.valorCentavos !== null && p.valorCentavos !== undefined) {
-      const max = p.tipo === 'dinheiro' ? TETO_CENTAVOS : VALOR_OBJETO_MAX;
+      const max = p.tipo === 'dinheiro' ? PREMIO_MAX_CENTAVOS : VALOR_OBJETO_MAX;
       if (!ehInt(p.valorCentavos, 1, max)) return falha(c('valorCentavos'));
       valor = p.valorCentavos;
     } else if (p.tipo === 'dinheiro') {
@@ -427,7 +427,7 @@ function enviarFoto(res, linha) {
 module.exports = {
   enviarFoto,
   IMAGEM_MAX_BYTES, SITUACOES_CAMPANHA, SITUACOES_RANKING, POR_PAGINA, MIMES_IMAGEM, TOKENS_HTTP,
-  TETO_CENTAVOS, CABECALHO_ESPERADO,
+  PREMIO_MAX_CENTAVOS, CABECALHO_ESPERADO,
   mapearErroRpc, canonizar, validarFormulario, validarTurnoDesconsiderado, dataPremioNaFaixa, lerListaQuery, detectarImagem,
   camelizar, appCampanha, appLista, contarAdiados, itemLista, detalhe, linhaRanking, linhaVencedor, linhaCategoria, linhasPlanilhaPremios, planilhaPremiosBuffer,
 };

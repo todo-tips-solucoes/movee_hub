@@ -823,7 +823,7 @@
           "bloco": "lista",
           "itens": [
             "Até **10.000 linhas** por arquivo.",
-            "Até **R$ 5.000** por linha.",
+            "Até **R$ 5.000** por linha (Prêmio de campanha: até **R$ 100.000** por linha).",
             "**Um lançamento por motorista, por dia, por tipo.** Reenviar o mesmo arquivo responde `JA_APLICADO` e **não duplica**."
           ]
         },
@@ -866,7 +866,7 @@
             ],
             [
               "`VALOR_ACIMA_DO_TETO`",
-              "Acima de R$ 5.000 por linha. Divida em mais de um dia ou confira o valor"
+              "Acima de R$ 5.000 por linha (R$ 100.000 no Prêmio de campanha). Divida em mais de um dia ou confira o valor"
             ],
             [
               "`VALOR_FRACAO_DE_CENTAVO`",
@@ -2001,7 +2001,7 @@
             ],
             [
               "Pagos por fora: valor por linha",
-              "R$ 5.000"
+              "R$ 5.000 (prêmio de campanha: R$ 100.000)"
             ],
             [
               "Pagos por fora: lançamentos",

@@ -146,13 +146,13 @@ describe('criar / editar / transições', () => {
     assert.equal(auditorias[0].idEmpresa, 6);
   });
 
-  test('formulário inválido -> 422 {erro,campo} sem RPC (pesos 99, faixas sobrepostas, dinheiro acima do teto)', async () => {
+  test('formulário inválido -> 422 {erro,campo} sem RPC (pesos 99, faixas sobrepostas, dinheiro acima do int4 — 0139)', async () => {
     let r = await req('POST', '/api/v1/hub/campanhas', { json: { ...FORM, pesos: { aceitacao: 30, conclusao: 30, tempo: 20, pedidos: 19 } } });
     assert.deepEqual([r.status, r.body.erro, r.body.campo], [422, 'PESOS_INVALIDOS', 'pesos']);
     const p = (de, ate) => ({ posicaoDe: de, posicaoAte: ate, tipo: 'objeto', descricao: 'x' });
     r = await req('POST', '/api/v1/hub/campanhas', { json: { ...FORM, premios: [p(1, 2), p(2, 3)] } });
     assert.equal(r.body.erro, 'FAIXAS_SOBREPOSTAS');
-    r = await req('PUT', '/api/v1/hub/campanhas/1', { json: { ...FORM, premios: [{ posicaoDe: 1, posicaoAte: 1, tipo: 'dinheiro', descricao: 'R$', valorCentavos: 500001 }] } });
+    r = await req('PUT', '/api/v1/hub/campanhas/1', { json: { ...FORM, premios: [{ posicaoDe: 1, posicaoAte: 1, tipo: 'dinheiro', descricao: 'R$', valorCentavos: 2147483648 }] } });
     assert.deepEqual([r.status, r.body.erro], [422, 'VALIDACAO']);
     assert.equal(chamadas.length, 0);
   });

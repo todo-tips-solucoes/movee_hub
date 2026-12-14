@@ -199,6 +199,16 @@ describe('valor', () => {
     assert.equal(r.validas.length, 1);
     assert.deepEqual(motivos(r), ['VALOR_ACIMA_DO_TETO']);
   });
+  test('0139: PREMIO_CAMPANHA com teto alto de R$ 100.000 (22.500 e 100.000 passam; 100.000,01 recusa); demais tipos seguem em 5.000', () => {
+    const linhas = [[cnpjSintetico(1), '21/10/2026', 22500], [cnpjSintetico(2), '21/10/2026', 100000.01], [cnpjSintetico(3), '21/10/2026', 100000]];
+    const viaPlanilha = (tipo) => lerLancamentos(xlsxDeAoa(comCabecalho(...linhas)), { hoje: HOJE, tipo });
+    const premio = viaPlanilha('PREMIO_CAMPANHA');
+    assert.deepEqual(premio.validas.map((v) => v.valor), ['22500.00', '100000.00']);
+    assert.deepEqual(motivos(premio), ['VALOR_ACIMA_DO_TETO']);
+    for (const tipo of ['ADIANTAMENTO', 'AJUSTE_CREDITO', undefined]) {
+      assert.deepEqual(motivos(viaPlanilha(tipo)), ['VALOR_ACIMA_DO_TETO', 'VALOR_ACIMA_DO_TETO', 'VALOR_ACIMA_DO_TETO'], String(tipo));
+    }
+  });
 });
 
 describe('data (texto) e faixa', () => {

@@ -140,14 +140,16 @@ describe('validarFormulario — bordas do §4', () => {
     assert.equal(erro(form({ premios: [p(5, 8), p(1, 6)] })).token, 'FAIXAS_SOBREPOSTAS');
     assert.equal(dto.validarFormulario(form({ premios: [p(4, 5), p(1, 3)] })).ok, true);
   });
-  test('dinheiro: obrigatório, 1..TETO_CENTAVOS (importado do lançamento externo); objeto sem teto de dinheiro', () => {
-    assert.equal(dto.TETO_CENTAVOS, lancamento.TETO_CENTAVOS);
+  test('dinheiro: obrigatório, 1..PREMIO_MAX_CENTAVOS (int4) — SEM o teto de R$ 5.000 do lançamento externo (0139)', () => {
+    assert.equal(dto.PREMIO_MAX_CENTAVOS, lancamento.PREMIO_MAX_CENTAVOS);
     const d = (v) => form({ premios: [{ posicaoDe: 1, posicaoAte: 1, tipo: 'dinheiro', descricao: 'R$', valorCentavos: v }] });
-    assert.equal(erro(d(lancamento.TETO_CENTAVOS + 1)).campo, 'premios[0].valorCentavos');
+    assert.equal(erro(d(lancamento.PREMIO_MAX_CENTAVOS + 1)).campo, 'premios[0].valorCentavos');
     assert.equal(erro(d(0)).campo, 'premios[0].valorCentavos');
     assert.equal(erro(d(undefined)).campo, 'premios[0].valorCentavos');
     assert.equal(erro(d(10.5)).campo, 'premios[0].valorCentavos');
-    assert.equal(dto.validarFormulario(d(lancamento.TETO_CENTAVOS)).ok, true);
+    assert.equal(dto.validarFormulario(d(lancamento.PREMIO_MAX_CENTAVOS)).ok, true);
+    assert.equal(dto.validarFormulario(d(lancamento.TETO_CENTAVOS + 1)).ok, true);
+    assert.equal(dto.validarFormulario(d(2250000)).ok, true); // R$ 22.500,00 (caso do print)
     const o = (v) => form({ premios: [{ posicaoDe: 1, posicaoAte: 1, tipo: 'objeto', descricao: 'Moto', valorCentavos: v }] });
     assert.equal(dto.validarFormulario(o(lancamento.TETO_CENTAVOS + 1)).ok, true);
     assert.equal(dto.validarFormulario(o(null)).ok, true);

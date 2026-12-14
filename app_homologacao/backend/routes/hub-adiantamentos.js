@@ -1688,7 +1688,7 @@ router.post('/repasse/lancamentos-externos', requireModuloAtivo('adiantamentos')
 
     let lido;
     try {
-      lido = lerLancamentos(req.body);
+      lido = lerLancamentos(req.body, { tipo });
     } catch (e) {
       if (e instanceof LancamentoExternoParseError) {
         const corpo = { erro: 'ARQUIVO_INVALIDO', motivo: e.motivo };
