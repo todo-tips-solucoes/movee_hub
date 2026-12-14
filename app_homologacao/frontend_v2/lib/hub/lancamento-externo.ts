@@ -7,8 +7,10 @@ import { HubApiError, criarRequest, mensagemPorCodigo, codigoDoErro } from './ap
 import { XLSX_MIME } from './retorno-xlsx';
 import { formatBRL } from '@/lib/utils';
 
-/** Teto por linha do Lançamento externo (espelho de `TETO_CENTAVOS` do backend); o prêmio em dinheiro das campanhas usa o mesmo. */
+/** Teto por linha do Lançamento externo (espelho de `TETO_CENTAVOS` do backend); não vale para PREMIO_CAMPANHA. */
 export const TETO_CENTAVOS = 500000;
+/** Prêmio em dinheiro de campanha (0139): sem teto de negócio, só o int4 da coluna (espelho de `PREMIO_MAX_CENTAVOS` do backend). */
+export const PREMIO_MAX_CENTAVOS = 2147483647;
 
 export type TipoLancamentoExterno = 'ADIANTAMENTO' | 'AJUSTE_CREDITO' | 'PREMIO_CAMPANHA';
 
@@ -123,7 +125,7 @@ const MOTIVO_LINHA: Record<string, string> = {
   VALOR_INVALIDO: 'Valor inválido ou menor ou igual a zero',
   VALOR_AMBIGUO: 'Valor ambíguo (ponto de milhar sem decimais)',
   VALOR_FRACAO_DE_CENTAVO: 'Valor com fração de centavo',
-  VALOR_ACIMA_DO_TETO: 'Valor acima do teto de R$ 5.000,00 por linha',
+  VALOR_ACIMA_DO_TETO: 'Valor acima do teto por linha (R$ 5.000,00; Prêmio de campanha: R$ 100.000,00)',
   OBSERVACAO_MUITO_LONGA: 'Observação com mais de 500 caracteres',
   VALOR_EXCEDE_LIQUIDO: 'Dedução maior que o líquido da semana do motorista: o excedente sumiria do repasse, então a linha não foi aplicada',
   SEMANA_JA_FECHADA: 'Semana já fechada',

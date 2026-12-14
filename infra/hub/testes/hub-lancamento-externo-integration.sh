@@ -99,8 +99,8 @@ case "${LE_NEG:-}" in
     patch_fn 'hub_lancamento_externo_aplicar(text,jsonb)' 's/ OR v_data BETWEEN a\.periodo_inicio AND a\.periodo_fim//'
     echo "NEG contencao: checagem presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_lancamento_externo_aplicar(text,jsonb)'::regprocedure) ~ 'v_data BETWEEN a.periodo_inicio'") (f esperado)";;
   faixa-sql)
-    patch_fn 'hub_lancamento_externo_aplicar(text,jsonb)' "s/IF v_bruto > 5000.00 THEN/IF false THEN/"
-    echo "NEG faixa-sql: teto presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_lancamento_externo_aplicar(text,jsonb)'::regprocedure) ~ 'IF v_bruto > 5000.00'") (f esperado)";;
+    patch_fn 'hub_lancamento_externo_aplicar(text,jsonb)' "s/IF (p_tipo <> 'PREMIO_CAMPANHA' AND v_bruto > 5000.00) OR v_bruto > 100000.00 THEN/IF false THEN/"
+    echo "NEG faixa-sql: teto presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_lancamento_externo_aplicar(text,jsonb)'::regprocedure) ~ 'v_bruto > 100000.00 THEN'") (f esperado)";;
   col-previa)
     patch_fn 'hub_adiantamento_repasse(date,text,boolean,integer,integer)' 's/(f\.externos_credito - f\.externos_deducao), sum(f\.externos_credito - f\.externos_deducao) OVER ()/0::numeric, 0::numeric/'
     echo "NEG col-previa: coluna real presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_adiantamento_repasse(date,text,boolean,integer,integer)'::regprocedure) ~ 'f.externos_credito - f.externos_deducao\)'") (f esperado)";;
@@ -399,6 +399,12 @@ check "C10/SQL: nada gravado" "$(n_lanc '')" "$ANTES"
 R="$(aplicar fin@example.com '[6]' 6 ADIANTAMENTO 90000000001001 2099-01-01 9.00)"; check "C10/SQL: data no futuro -> DATA_FORA_DA_FAIXA" "$R" "0:DATA_FORA_DA_FAIXA"
 R="$(aplicar fin@example.com '[6]' 6 ADIANTAMENTO 90000000001001 2023-12-31 9.00)"; check "C10/SQL: data anterior a 2024-01-01 -> DATA_FORA_DA_FAIXA" "$R" "0:DATA_FORA_DA_FAIXA"
 R="$(aplicar fin@example.com '[6]' 6 ADIANTAMENTO 90000000001001 2026-10-15 5000.01)"; check "C10/SQL: valor acima do teto -> VALOR_ACIMA_DO_TETO" "$R" "0:VALOR_ACIMA_DO_TETO"
+# 0139: PREMIO_CAMPANHA com teto alto (R$ 100.000); os outros tipos seguem em 5.000. Via rpc (ROLLBACK): nada fica gravado.
+R="$(aplicar fin@example.com '[6]' 6 AJUSTE_CREDITO 90000000001001 2026-10-15 5000.01)"; check "0139: AJUSTE_CREDITO acima de 5.000 segue recusado" "$R" "0:VALOR_ACIMA_DO_TETO"
+R="$(aplicar fin@example.com '[6]' 6 PREMIO_CAMPANHA 90000000001001 2026-10-15 100000.01)"; check "0139: PREMIO_CAMPANHA acima de R\$ 100.000 -> VALOR_ACIMA_DO_TETO" "$R" "0:VALOR_ACIMA_DO_TETO"
+R="$(rpc fin@example.com '[6]' 6 "SELECT idx||':'||situacao FROM hub_lancamento_externo_aplicar('PREMIO_CAMPANHA', '$(linha 90000000001001 2026-10-15 22500.00)'::jsonb);")"
+check "0139: PREMIO_CAMPANHA de R\$ 22.500 nao e recusado pelo teto" "$(echo "$R" | grep -c 'VALOR_ACIMA_DO_TETO')" "0"
+check "0139: PREMIO_CAMPANHA de R\$ 22.500 -> aplicado" "$(echo "$R" | grep -cx '0:APLICADA')" "1"
 R="$(aplicar fin@example.com '[6]' 6 ADIANTAMENTO 90000000001001 2026-10-15 0.00)"; check "C10/SQL: valor zero -> VALOR_INVALIDO" "$R" "0:VALOR_INVALIDO"
 OBS="$(printf 'x%.0s' $(seq 1 501))"
 R="$(rpcc fin@example.com '[6]' 6 "SELECT idx||':'||situacao FROM hub_lancamento_externo_aplicar('ADIANTAMENTO', '[{\"i\":0,\"cnpj\":\"90000000001001\",\"data\":\"2026-10-15\",\"valor\":\"9.00\",\"obs\":\"$OBS\"}]'::jsonb);")"

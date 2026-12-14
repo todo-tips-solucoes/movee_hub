@@ -16,7 +16,7 @@ import {
   type TipoCampanha,
   type TipoPremio,
 } from './campanhas-dto';
-import { TETO_CENTAVOS } from './lancamento-externo';
+import { PREMIO_MAX_CENTAVOS } from './lancamento-externo';
 import { ROTULO_FAMILIA } from './adiantamento-categorias';
 
 export const LIMITES = {
@@ -35,8 +35,8 @@ export const LIMITES = {
   premiosMax: 20,
   posicaoMax: 500,
   descricaoPremioMax: 200,
-  /** Prêmio em dinheiro: teto do Lançamento externo, importado — não redigitado. */
-  dinheiroMaxCentavos: TETO_CENTAVOS,
+  /** Prêmio em dinheiro: sem teto de negócio (0139); só o int4 da coluna, importado — não redigitado. */
+  dinheiroMaxCentavos: PREMIO_MAX_CENTAVOS,
   /** Mesmo teto do banco (CHECK da 0129): 1..60 categorias no extrato. */
   categoriasMax: 60,
   fotoMaxBytes: 512000,
@@ -346,7 +346,7 @@ export function validarFormulario(f: FormularioCampanha, ctx: ContextoValidacao)
       }
       if (p.tipo === 'dinheiro') {
         if (!inteiro(p.valorCentavos) || p.valorCentavos < 1 || p.valorCentavos > LIMITES.dinheiroMaxCentavos) {
-          e[`${k}.valor`] = `Prêmio em dinheiro: de R$ 0,01 a R$ ${(LIMITES.dinheiroMaxCentavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`;
+          e[`${k}.valor`] = 'Prêmio em dinheiro: informe um valor a partir de R$ 0,01.';
         }
       } else if (p.valorCentavos !== null && (!inteiro(p.valorCentavos) || p.valorCentavos < 1)) {
         e[`${k}.valor`] = 'Valor estimado inválido (deixe vazio ou informe um valor positivo).';

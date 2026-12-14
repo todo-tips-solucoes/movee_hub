@@ -34,7 +34,7 @@ import {
   type FormularioCampanha,
   type PremioForm,
 } from './campanhas-form';
-import { TETO_CENTAVOS } from './lancamento-externo';
+import { PREMIO_MAX_CENTAVOS, TETO_CENTAVOS } from './lancamento-externo';
 
 const HOJE = '2026-11-10';
 const CTX = { hoje: HOJE, coberturaPedidos: 0.98, paraLancar: true };
@@ -201,13 +201,15 @@ describe('validarFormulario', () => {
     expect(validarFormulario(valido({ premios: [premio({ posicaoDe: 500, posicaoAte: 500 })] }), CTX)['premio.0.faixa']).toBeUndefined();
   });
 
-  it('prêmio em dinheiro: valor obrigatório, de 1 centavo ao TETO do Lançamento externo (importado)', () => {
-    expect(LIMITES.dinheiroMaxCentavos).toBe(TETO_CENTAVOS);
+  it('prêmio em dinheiro: valor obrigatório, de 1 centavo ao int4 da coluna — SEM o teto de R$ 5.000 (0139)', () => {
+    expect(LIMITES.dinheiroMaxCentavos).toBe(PREMIO_MAX_CENTAVOS);
     const din = (v: number | null) => valido({ premios: [premio({ tipo: 'dinheiro', descricao: 'R$ 100', valorCentavos: v })] });
     expect(validarFormulario(din(null), CTX)['premio.0.valor']).toBeDefined();
     expect(validarFormulario(din(0), CTX)['premio.0.valor']).toBeDefined();
-    expect(validarFormulario(din(TETO_CENTAVOS + 1), CTX)['premio.0.valor']).toBeDefined();
-    expect(validarFormulario(din(TETO_CENTAVOS), CTX)['premio.0.valor']).toBeUndefined();
+    expect(validarFormulario(din(PREMIO_MAX_CENTAVOS + 1), CTX)['premio.0.valor']).toBeDefined();
+    expect(validarFormulario(din(PREMIO_MAX_CENTAVOS), CTX)['premio.0.valor']).toBeUndefined();
+    expect(validarFormulario(din(TETO_CENTAVOS + 1), CTX)['premio.0.valor']).toBeUndefined();
+    expect(validarFormulario(din(2250000), CTX)['premio.0.valor']).toBeUndefined(); // R$ 22.500,00 (caso do print)
     expect(validarFormulario(din(1), CTX)['premio.0.valor']).toBeUndefined();
   });
 
