@@ -117,11 +117,16 @@ function segundosDeEspera(headers) {
   return Number.isFinite(n) && n > 0 ? Math.min(Math.ceil(n), 60) : 30;
 }
 
-function classificar(status, headers) {
+// Código de recusa do CMV no corpo (`{ error: "ERR_..." }`, o mesmo que a página de entrada lê): só o código, nunca texto livre.
+const CODIGO_CMV = /^ERR_[A-Z_]{1,64}$/; // sem dígitos: nem um telefone vazaria por aqui
+const SEM_TELEFONE_RECUSADO = 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED';
+
+function classificar(status, headers, cmv = '') {
+  if (cmv === SEM_TELEFONE_RECUSADO) return Object.assign(new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', status), { cmv });
   if (status === 429) return Object.assign(new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 429), { retryAfter: segundosDeEspera(headers) });
   if (status === 401 || status === 403) return new CmvErro('indisponivel', 'CREDENCIAL_RECUSADA', status);
   if (status >= 500) return new CmvErro('indisponivel', 'CMV_INDISPONIVEL', status);
-  return new CmvErro('negocio', 'CMV_RECUSOU', status);
+  return Object.assign(new CmvErro('negocio', 'CMV_RECUSOU', status), cmv ? { cmv } : {});
 }
 
 function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = https.request, log = console } = {}) {
@@ -134,7 +139,11 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
   if (base && !httpsOk) log.warn('[cmv] integração desligada: base_url_sem_https');
 
   const registrar = (operacao, erro) =>
-    log.warn(`[cmv] operacao=${operacao} codigo=${erro.codigo} status=${erro.status ?? 0}`);
+    log.warn(`[cmv] operacao=${operacao} codigo=${erro.codigo} status=${erro.status ?? 0}${erro.cmv ? ` cmv=${erro.cmv}` : ''}`);
+  // A conexão recusou entrar sem telefone: as próximas contas sem telefone nem tentam por 10 min (cada recusa
+  // gastaria 1 das 5 entradas/min que as contas COM telefone também usam). ponytail: memória do processo, 1 réplica;
+  // pedidos simultâneos antes da 1ª recusa ainda chegam ao CMV.
+  let semTelefoneRecusadoAte = 0;
 
   const falhar = (operacao, erro) => {
     registrar(operacao, erro);
@@ -163,12 +172,18 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
     }
     if (aceita404 && res.status === 404) return null;
     if (res.status < 200 || res.status > 299) {
-      try {
-        res.body?.cancel?.();
-      } catch {
-        /* nada */
+      let cmv = '';
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+        const j = await res.json().catch(() => null);
+        cmv = typeof j?.error === 'string' && CODIGO_CMV.test(j.error) ? j.error : '';
+      } else {
+        try {
+          res.body?.cancel?.();
+        } catch {
+          /* nada */
+        }
       }
-      return falhar(operacao, classificar(res.status, res.headers));
+      return falhar(operacao, classificar(res.status, res.headers, cmv));
     }
     if (!lerCorpo) {
       try {
@@ -258,11 +273,17 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
     async abrirConversaCanal({ telefone, nome }) {
       if (!UUID.test(entrada)) return falhar('abrirConversaCanal', new CmvErro('indisponivel', 'CMV_ENTRADA_AUSENTE', 0));
       const t = telefoneParaEntrada(telefone);
+      if (t.semTelefone && Date.now() < semTelefoneRecusadoAte) {
+        return falhar('abrirConversaCanal', new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', 0));
+      }
       const corpo = await chamar(
         'abrirConversaCanal', 'POST', `/external-chat-entrada/${entrada}/conversa`,
         { ddi: '55', telefone: t.telefone, semTelefone: t.semTelefone, nome, aceite: true, website: '' },
         { lerCorpo: true, publica: true },
-      );
+      ).catch((e) => {
+        if (t.semTelefone && e.codigo === 'CMV_TELEFONE_OBRIGATORIO') semTelefoneRecusadoAte = Date.now() + 10 * 60_000;
+        throw e;
+      });
       const c = String(corpo?.c ?? '');
       const h = typeof corpo?.h === 'string' ? corpo.h : '';
       if (!corpo || corpo.success === false || !REF_C.test(c) || !REF_H.test(h)) {

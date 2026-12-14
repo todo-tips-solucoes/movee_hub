@@ -205,6 +205,44 @@ test('abrirConversaCanal: telefone ausente/fora do padrão → semTelefone', asy
   assert.deepEqual(telefoneParaEntrada('5511967296849'), { telefone: '11967296849', semTelefone: false });
 });
 
+test('recusa do CMV: lê só o código ERR_ do corpo (loga cmv=), nunca texto livre; 429/5xx não leem corpo', async () => {
+  const log = espiaoLog();
+  await assert.rejects(cliente({ log, fetchImpl: async () => resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_INVALID' }) }).c.listarSetores(),
+    (e) => e.codigo === 'CMV_RECUSOU' && e.cmv === 'ERR_EXTERNAL_CHAT_ENTRY_INVALID');
+  await assert.rejects(cliente({ log, fetchImpl: async () => resp(400, { error: 'Telefone 41999990001 de Ana' }) }).c.listarSetores(),
+    (e) => e.codigo === 'CMV_RECUSOU' && e.cmv === undefined);
+  await assert.rejects(cliente({ log, fetchImpl: async () => resp(400, { error: 'ERR_41999990001' }) }).c.listarSetores(),
+    (e) => e.cmv === undefined);
+  let lidos = 0;
+  const conta = (status) => async () => ({ status, json: async () => { lidos += 1; return { error: 'ERR_X' }; }, body: { cancel() {} } });
+  await assert.rejects(cliente({ log, fetchImpl: conta(429) }).c.listarSetores());
+  await assert.rejects(cliente({ log, fetchImpl: conta(503) }).c.listarSetores());
+  assert.equal(lidos, 0);
+  assert.ok(log.linhas.includes('[cmv] operacao=listarSetores codigo=CMV_RECUSOU status=400 cmv=ERR_EXTERNAL_CHAT_ENTRY_INVALID'));
+  assert.equal(log.linhas.join('\n').includes('Ana'), false);
+});
+
+test('abrirConversaCanal sem telefone e conexão que exige telefone: CMV_TELEFONE_OBRIGATORIO e 10 min sem gastar entrada; com telefone segue', async () => {
+  let n = 0; let aceita = false;
+  const { c } = cliente({ env: ENV2, fetchImpl: async () => { n += 1; return aceita ? resp(200, { success: true, c: 8, h: H32 }) : resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' }); } });
+  const obrig = (e) => e instanceof CmvErro && e.codigo === 'CMV_TELEFONE_OBRIGATORIO';
+  await assert.rejects(c.abrirConversaCanal({ telefone: null, nome: 'X' }), obrig);
+  await assert.rejects(c.abrirConversaCanal({ telefone: '', nome: 'Y' }), obrig);
+  assert.equal(n, 1, 'a 2ª conta sem telefone não chama o CMV');
+  // recusa num pedido COM telefone não barra as contas sem telefone de outro cliente
+  const outro = cliente({ env: ENV2, fetchImpl: async () => resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' }) }).c;
+  await assert.rejects(outro.abrirConversaCanal({ telefone: '5541999990001', nome: 'Z' }), obrig);
+  await assert.rejects(outro.abrirConversaCanal({ telefone: null, nome: 'X' }), obrig); // chamou o CMV (não estava barrado)
+  aceita = true;
+  assert.deepEqual(await c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Z' }), { c: '8', h: H32 });
+  assert.equal(n, 2, 'conta com telefone não é barrada');
+  const agora = Date.now; Date.now = () => agora() + 10 * 60_000 + 1;
+  try {
+    assert.deepEqual(await c.abrirConversaCanal({ telefone: null, nome: 'X' }), { c: '8', h: H32 });
+  } finally { Date.now = agora; }
+  assert.equal(n, 3, 'passados 10 min, tenta de novo (a conexão pode ter passado a aceitar)');
+});
+
 test('abrirConversaCanal: sem CMV_CHAT_ENTRADA (ou não-UUID) → erro claro e zero chamadas', async () => {
   for (const env of [ENV, { ...ENV, CMV_CHAT_ENTRADA: '../x' }]) {
     let n = 0;

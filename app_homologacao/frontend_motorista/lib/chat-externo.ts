@@ -8,12 +8,17 @@ import { api, ApiError } from './api-client.ts';
 /**
  * Falha ao abrir a conversa → texto para o motorista e quantos segundos esperar antes de tentar de novo.
  * `CMV_OCUPADO` = o CMV recusou por limite de entradas (só a 1ª conversa de cada setor gasta entrada):
- * a tela segura novos toques até `esperaSeg` passar, para não gastar mais tentativas contra o limite.
+ * a tela segura novos toques até `esperaSeg` passar, para não gastar mais tentativas contra o limite; o toque
+ * durante a espera chama de novo com `faltaSeg` e repete a mesma mensagem (com o tempo que falta).
  */
-export function erroAberturaChat(e: unknown): { texto: string; esperaSeg: number } {
+export function erroAberturaChat(e: unknown, faltaSeg?: number): { texto: string; esperaSeg: number } {
   if (e instanceof ApiError && e.status === 429 && e.code === 'CMV_OCUPADO') {
-    const s = e.retryAfter ?? 30;
+    const s = faltaSeg ?? e.retryAfter ?? 30; // toque durante a espera: o que falta, não o total
     return { texto: `Muitas conversas novas agora. Tente de novo em ${s} segundos.`, esperaSeg: s };
+  }
+  if (e instanceof ApiError && e.status === 422 && e.code === 'CMV_TELEFONE_OBRIGATORIO') {
+    // tentar de novo não resolve: o celular precisa entrar no cadastro (a tela segura os toques por 1 min)
+    return { texto: 'Para usar o chat, seu celular precisa estar no cadastro. Fale com a Movee para atualizar.', esperaSeg: 60 };
   }
   if (e instanceof ApiError && e.status === 429) return { texto: 'Muitas tentativas. Aguarde um instante e tente de novo.', esperaSeg: 0 };
   if (e instanceof ApiError && e.status === 502) return { texto: 'O chat não respondeu agora. Tente de novo.', esperaSeg: 0 };
