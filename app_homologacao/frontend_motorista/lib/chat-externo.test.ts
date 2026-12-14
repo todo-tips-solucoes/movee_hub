@@ -62,3 +62,15 @@ test('erroAberturaChat: CMV_OCUPADO espera o Retry-After (padrão 30 s); demais 
   assert.equal(erroAberturaChat(new ApiError('x', 502)).esperaSeg, 0);
   assert.equal(erroAberturaChat(new Error('rede')).texto, 'Não foi possível abrir o chat. Tente de novo.');
 });
+
+test('erroAberturaChat: sem celular (422 CMV_TELEFONE_OBRIGATORIO) explica o cadastro e segura 60 s; toque na espera repete', () => {
+  const e = new ApiError('x', 422, 'CMV_TELEFONE_OBRIGATORIO');
+  const texto = 'Para usar o chat, seu celular precisa estar no cadastro. Fale com a Movee para atualizar.';
+  assert.deepEqual(erroAberturaChat(e), { texto, esperaSeg: 60 });
+  assert.equal(erroAberturaChat(e, 12).texto, texto);
+  // CMV_OCUPADO na espera mostra o que FALTA, não o total
+  assert.equal(erroAberturaChat(new ApiError('x', 429, 'CMV_OCUPADO', undefined, 45), 7).texto,
+    'Muitas conversas novas agora. Tente de novo em 7 segundos.');
+  // 422 de outro código não vira a mensagem de cadastro
+  assert.equal(erroAberturaChat(new ApiError('x', 422, 'VALIDACAO')).esperaSeg, 0);
+});

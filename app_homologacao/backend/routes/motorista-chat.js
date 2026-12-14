@@ -55,6 +55,8 @@ function criarRouterMotoristaChat({
       res.set('Retry-After', String(e.retryAfter || 30));
       return res.status(429).json({ erro: 'CMV_OCUPADO' });
     }
+    // conta sem celular e a conexão não aceita entrar sem telefone: é cadastro, não queda (o app explica)
+    if (e instanceof CmvErro && e.codigo === 'CMV_TELEFONE_OBRIGATORIO') return res.status(422).json({ erro: e.codigo });
     if (e instanceof CmvErro) return res.status(502).json({ erro: e.codigo }); // código fixo; a mensagem do CMV nunca é guardada
     const t = tokenDoErro(e);
     if (t) return res.status(TOKENS[t]).json({ erro: t });

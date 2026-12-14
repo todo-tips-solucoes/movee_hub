@@ -239,6 +239,14 @@ test('limite do CMV (429): 429 CMV_OCUPADO com Retry-After, reserva liberada, na
   assert.equal(chamadas.some((c) => c.nome === 'hub_chat_conversa_registrar'), false);
 });
 
+test('conta sem celular e conexão que exige telefone: 422 CMV_TELEFONE_OBRIGATORIO, reserva liberada, nada gravado', async () => {
+  cmv.erroAbrir = new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', 400);
+  const r = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
+  assert.deepEqual([r.status, r.json], [422, { erro: 'CMV_TELEFONE_OBRIGATORIO' }]);
+  assert.equal(chamadas.at(-1).nome, 'hub_chat_conversa_liberar');
+  assert.equal(db.size, 0);
+});
+
 test('reserva perdida no registrar: entrega a conversa de quem registrou primeiro (sem duplicar)', async () => {
   const orig = db.set.bind(db);
   // outra requisição registra DEPOIS da nossa reserva e ANTES do nosso registrar

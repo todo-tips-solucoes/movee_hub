@@ -24,7 +24,7 @@ function Setores() {
   const [abrindo, setAbrindo] = useState<number | null>(null);
   const emCurso = useRef(false); // trava síncrona: dois toques no mesmo tick não disparam dois POSTs
   const autoAberto = useRef(false);
-  const esperarAte = useRef(0); // CMV no limite de entradas: segura novos toques até o Retry-After passar
+  const espera = useRef<{ ate: number; erro: unknown }>({ ate: 0, erro: null }); // segura novos toques até a espera passar
 
   const carregar = useCallback(async () => {
     setSetores(null);
@@ -44,9 +44,9 @@ function Setores() {
 
   const abrir = useCallback(async (id: number) => {
     if (emCurso.current) return;
-    const falta = Math.ceil((esperarAte.current - Date.now()) / 1000);
+    const falta = Math.ceil((espera.current.ate - Date.now()) / 1000);
     if (falta > 0) {
-      setErro(`Muitas conversas novas agora. Tente de novo em ${falta} segundos.`);
+      setErro(erroAberturaChat(espera.current.erro, falta).texto);
       return;
     }
     emCurso.current = true;
@@ -60,7 +60,7 @@ function Setores() {
       window.location.assign(url);
     } catch (e) {
       const { texto, esperaSeg } = erroAberturaChat(e);
-      esperarAte.current = Date.now() + esperaSeg * 1000;
+      espera.current = { ate: Date.now() + esperaSeg * 1000, erro: e };
       setErro(texto);
       setAbrindo(null);
       emCurso.current = false;
