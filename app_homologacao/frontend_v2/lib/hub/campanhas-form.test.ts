@@ -33,6 +33,8 @@ import {
   validarFormulario,
   type FormularioCampanha,
   type PremioForm,
+  precisaPlanilha,
+  situacaoDinheiro,
 } from './campanhas-form';
 import { PREMIO_MAX_CENTAVOS, TETO_CENTAVOS } from './lancamento-externo';
 
@@ -399,5 +401,43 @@ describe('tipo "Melhor extrato"', () => {
       'Taxa de aceitação ≥ 90% · Tempo disponível ≥ 70% · Pedidos concluídos ≥ 12 pedidos'
     );
     expect(escopoTexto({ pracas: null, turnos: null, modais: null, minTurnos: 8, tipo: 'extrato', minTurnosBase: 'validos' })).toMatch(/mín\. 8 turnos válidos$/);
+  });
+});
+
+describe('0142 — prêmio em dinheiro no repasse: situação e botão da planilha', () => {
+  const base: { semCnpj: boolean; exportadoEm: string | null; dataPagamento: string | null; noRepasse: boolean; pendencia: string | null } =
+    { semCnpj: false, exportadoEm: null, dataPagamento: null, noRepasse: false, pendencia: null };
+  const din = (o: Partial<typeof base>) => ({ ...base, ...o, premio: { tipo: 'dinheiro' as const } });
+
+  it('lançado no repasse: "No repasse" (a data já está na coluna Pagamento em)', () => {
+    expect(situacaoDinheiro({ ...base, noRepasse: true, exportadoEm: '2026-12-15T10:00:00Z', dataPagamento: '2026-12-16' }, null))
+      .toBe('No repasse');
+  });
+  it('o que a planilha trata (antes da 0142, sem registro, fora do grupo Movee) mantém os textos da planilha', () => {
+    expect(situacaoDinheiro({ ...base, pendencia: 'PLANILHA' }, null)).toBe('Aguardando a planilha');
+    expect(situacaoDinheiro({ ...base, pendencia: 'FORA_DO_GRUPO_MOVEE' }, null)).toBe('Aguardando a planilha');
+    expect(situacaoDinheiro({ ...base, pendencia: null, semCnpj: true }, null)).toBe('Sem CNPJ: fora da planilha');
+    expect(situacaoDinheiro({ ...base, exportadoEm: '2026-12-10T12:00:00Z' }, null)).toBe('Na planilha de 10/12');
+  });
+  it('pendências que o sistema retenta sozinho (nunca mandam para a planilha)', () => {
+    expect(situacaoDinheiro({ ...base, pendencia: 'AGUARDANDO_DATA' }, '2026-12-20')).toBe('Entra no repasse em 20/12');
+    expect(situacaoDinheiro({ ...base, pendencia: 'CNPJ_SEM_MOTORISTA' }, null)).toBe('CNPJ sem motorista cadastrado');
+    expect(situacaoDinheiro({ ...base, pendencia: 'VALOR_ACIMA_DO_TETO' }, null)).toBe('Acima do teto de R$ 100.000,00: conferir o valor do prêmio');
+    expect(precisaPlanilha([din({ pendencia: 'VALOR_ACIMA_DO_TETO' })])).toBe(false); // a planilha tem o mesmo teto
+    for (const p of ['SEMANA_JA_FECHADA', 'ERRO', 'APURACAO_NAO_CONFIGURADA', 'SEM_DIA_LIVRE']) {
+      expect(situacaoDinheiro({ ...base, pendencia: p }, null)).toBe('Ainda não entrou no repasse: o sistema tenta de novo');
+    }
+  });
+  it('botão da planilha: só quando algum prêmio depende dela e pode estar nela', () => {
+    expect(precisaPlanilha([din({ noRepasse: true, exportadoEm: 'x' }), din({ pendencia: 'AGUARDANDO_DATA' }), din({ pendencia: 'SEMANA_JA_FECHADA' }), din({ pendencia: 'ERRO' })])).toBe(false);
+    expect(precisaPlanilha([{ ...base, pendencia: 'PLANILHA', premio: { tipo: 'objeto' as const } }])).toBe(false);
+    expect(precisaPlanilha([din({ pendencia: 'PLANILHA', semCnpj: true })])).toBe(false);
+    expect(precisaPlanilha([din({ pendencia: 'PLANILHA' })])).toBe(true);
+    expect(precisaPlanilha([din({ pendencia: 'FORA_DO_GRUPO_MOVEE' })])).toBe(true);
+    expect(precisaPlanilha([din({ pendencia: null })])).toBe(true);
+    expect(precisaPlanilha([din({ exportadoEm: '2026-12-10T12:00:00Z' })])).toBe(true);
+    // excluído pelo financeiro: segue carimbado; a planilha volta para relançar à mão
+    expect(precisaPlanilha([din({ exportadoEm: '2026-12-10T12:00:00Z', pendencia: 'EXCLUIDO' })])).toBe(true);
+    expect(situacaoDinheiro({ ...base, exportadoEm: '2026-12-10T12:00:00Z', pendencia: 'EXCLUIDO' }, null)).toBe('Lançamento excluído do repasse');
   });
 });

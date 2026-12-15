@@ -213,6 +213,15 @@ describe('validarFormulario — extrato (0129)', () => {
     assert.equal(dto.linhaVencedor({ posicao: 1, data_pagamento: '2026-12-05' }).dataPagamento, '2026-12-05');
     assert.equal(dto.linhaVencedor({ posicao: 1 }).dataPagamento, null);
   });
+  test('linhaVencedor: noRepasse e pendencia (0142)', () => {
+    const lancado = dto.linhaVencedor({ posicao: 1, lancamento_externo_id: 42 });
+    assert.equal(lancado.noRepasse, true);
+    assert.equal(lancado.pendencia, null);
+    const pend = dto.linhaVencedor({ posicao: 2, lancamento_externo_id: null, pendencia: 'AGUARDANDO_DATA' });
+    assert.equal(pend.noRepasse, false);
+    assert.equal(pend.pendencia, 'AGUARDANDO_DATA');
+    assert.equal('lancamentoExternoId' in lancado, false, 'o id interno do lançamento não sai da API');
+  });
   test('linhaRanking e linhaVencedor carregam turnosValidos/valorCentavos', () => {
     const l = dto.linhaRanking({ turnos_validos: '3', valor_centavos: '1500' });
     assert.equal(l.turnosValidos, 3);

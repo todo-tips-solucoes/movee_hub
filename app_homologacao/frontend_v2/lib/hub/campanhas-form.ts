@@ -15,6 +15,7 @@ import {
   type Pesos,
   type TipoCampanha,
   type TipoPremio,
+  type Vencedor,
 } from './campanhas-dto';
 import { PREMIO_MAX_CENTAVOS } from './lancamento-externo';
 import { ROTULO_FAMILIA } from './adiantamento-categorias';
@@ -396,6 +397,39 @@ export function formatDiaMes(iso: string, ano = false): string {
   if (!DATA_RE.test(iso.slice(0, 10))) return '—';
   const [a, m, d] = iso.slice(0, 10).split('-');
   return ano ? `${d}/${m}/${a}` : `${d}/${m}`;
+}
+
+type DinheiroVencedor = Pick<Vencedor, 'semCnpj' | 'exportadoEm' | 'dataPagamento' | 'noRepasse' | 'pendencia'>;
+
+/**
+ * 0142: a planilha só trata o que o lançamento automático não trata: sem pendência (campanha de antes / sem
+ * registro), `PLANILHA` (pendente antes da 0142) ou fora do grupo Movee. Mesma regra do banco
+ * (`hub_campanha_marcar_exportado`, 0142). As demais pendências o sistema retenta sozinho.
+ */
+const PENDENCIAS_DA_PLANILHA = new Set(['PLANILHA', 'FORA_DO_GRUPO_MOVEE']);
+const daPlanilha = (p: string | null) => p === null || PENDENCIAS_DA_PLANILHA.has(p);
+
+/** Situação do prêmio em dinheiro na aba Vencedores (0142: lançado no repasse no fechamento). */
+export function situacaoDinheiro(v: DinheiroVencedor, dataPremio: string | null): string {
+  if (v.noRepasse) return 'No repasse';
+  if (v.pendencia === 'EXCLUIDO') return 'Lançamento excluído do repasse';
+  if (v.exportadoEm) return `Na planilha de ${formatDiaMes(v.exportadoEm)}`;
+  if (daPlanilha(v.pendencia)) return v.semCnpj ? 'Sem CNPJ: fora da planilha' : 'Aguardando a planilha';
+  if (v.pendencia === 'AGUARDANDO_DATA') {
+    return dataPremio ? `Entra no repasse em ${formatDiaMes(dataPremio)}` : 'Entra no repasse na data do prêmio';
+  }
+  // mesmo rótulo do Lançamento externo (lib/hub/lancamento-externo.ts)
+  if (v.pendencia === 'CNPJ_SEM_MOTORISTA') return 'CNPJ sem motorista cadastrado';
+  // teto do Lançamento externo (lib/hub/lancamento-externo.ts): não entra sozinho nem pela planilha
+  if (v.pendencia === 'VALOR_ACIMA_DO_TETO') return 'Acima do teto de R$ 100.000,00: conferir o valor do prêmio';
+  return 'Ainda não entrou no repasse: o sistema tenta de novo';
+}
+
+/** O botão da planilha só aparece se algum prêmio em dinheiro ainda depende dela (e pode estar nela). */
+export function precisaPlanilha(itens: (DinheiroVencedor & { premio: { tipo: TipoPremio } })[]): boolean {
+  return itens.some(
+    (v) => v.premio.tipo === 'dinheiro' && !v.noRepasse && (!!v.exportadoEm || (!v.semCnpj && daPlanilha(v.pendencia))),
+  );
 }
 
 export function formatPeriodo(inicio: string, fim: string): string {

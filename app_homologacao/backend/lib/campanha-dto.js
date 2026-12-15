@@ -380,6 +380,8 @@ function linhaVencedor(r, rankingPorEntregador) {
     exportadoEm: r.exportado_em ?? null,
     dataPagamento: r.data_pagamento ?? null,
     semCnpj: !r.cnpj,
+    noRepasse: r.lancamento_externo_id != null, // 0142: lançado sozinho no fechamento
+    pendencia: r.pendencia ?? null, // 0142: por que ainda não entrou no repasse (PLANILHA = segue a planilha)
   };
 }
 

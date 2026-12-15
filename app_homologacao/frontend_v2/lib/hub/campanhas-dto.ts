@@ -178,6 +178,10 @@ export interface Vencedor {
   /** Dinheiro: data de pagamento gravada na exportação (YYYY-MM-DD). */
   dataPagamento: string | null;
   semCnpj: boolean;
+  /** 0142: lançado sozinho no repasse no fechamento. */
+  noRepasse: boolean;
+  /** 0142: por que ainda não entrou no repasse (`PLANILHA` = campanha de antes, segue a planilha). */
+  pendencia: string | null;
 }
 
 export interface OpcoesCampanha {
@@ -371,6 +375,8 @@ function parseVencedor(raw: unknown): Vencedor {
     exportadoEm: strOuNull(r.exportadoEm),
     dataPagamento: strOuNull(r.dataPagamento),
     semCnpj: r.semCnpj === true,
+    noRepasse: r.noRepasse === true,
+    pendencia: strOuNull(r.pendencia),
   };
 }
 

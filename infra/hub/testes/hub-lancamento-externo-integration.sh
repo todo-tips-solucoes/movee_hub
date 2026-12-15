@@ -99,8 +99,8 @@ case "${LE_NEG:-}" in
     patch_fn 'hub_lancamento_externo_aplicar(text,jsonb)' 's/ OR v_data BETWEEN a\.periodo_inicio AND a\.periodo_fim//'
     echo "NEG contencao: checagem presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_lancamento_externo_aplicar(text,jsonb)'::regprocedure) ~ 'v_data BETWEEN a.periodo_inicio'") (f esperado)";;
   faixa-sql)
-    patch_fn 'hub_lancamento_externo_aplicar(text,jsonb)' "s/IF (p_tipo <> 'PREMIO_CAMPANHA' AND v_bruto > 5000.00) OR v_bruto > 100000.00 THEN/IF false THEN/"
-    echo "NEG faixa-sql: teto presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_lancamento_externo_aplicar(text,jsonb)'::regprocedure) ~ 'v_bruto > 100000.00 THEN'") (f esperado)";;
+    patch_fn 'hub_lancamento_externo_aplicar(text,jsonb)' "s/IF v_bruto > hub_lancamento_externo_teto(p_tipo) THEN/IF false THEN/"
+    echo "NEG faixa-sql: teto presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_lancamento_externo_aplicar(text,jsonb)'::regprocedure) ~ 'v_bruto > hub_lancamento_externo_teto'") (f esperado)";;
   col-previa)
     patch_fn 'hub_adiantamento_repasse(date,text,boolean,integer,integer)' 's/(f\.externos_credito - f\.externos_deducao), sum(f\.externos_credito - f\.externos_deducao) OVER ()/0::numeric, 0::numeric/'
     echo "NEG col-previa: coluna real presente? $(psql_t -tAc "SELECT pg_get_functiondef('hub_adiantamento_repasse(date,text,boolean,integer,integer)'::regprocedure) ~ 'f.externos_credito - f.externos_deducao\)'") (f esperado)";;

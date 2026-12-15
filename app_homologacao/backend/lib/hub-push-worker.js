@@ -447,20 +447,32 @@ function iniciarExpurgoPeriodico(deps = DEFAULT_DEPS) {
  */
 function iniciarVarreduraPeriodica(deps = DEFAULT_DEPS) {
   return deps.agendarIntervalo(() => {
-    // Campanhas: enfileira o aviso de início ANTES da retomada, para sair no mesmo tick.
-    avisarInicioCampanhas(deps).catch(() => {}).then(() => retomarAvisosPendentes(deps)).catch(() => {});
+    // Campanhas: enfileira o aviso de início ANTES da retomada, para sair no mesmo tick; os prêmios em dinheiro
+    // (0142) vão DEPOIS da retomada, para não atrasar o push. Cada passo é best-effort: um não derruba o outro.
+    avisarInicioCampanhas(deps)
+      .then(() => retomarAvisosPendentes(deps))
+      .catch(() => {})
+      .then(() => lancarPremiosCampanhas(deps));
   }, VARREDURA_INTERVALO_MS);
 }
 
-/** Chama `hub_campanhas_avisar_inicio()` (CONTRATOS §8): idempotente no banco; falha só loga e a varredura segue. */
-async function avisarInicioCampanhas(deps = DEFAULT_DEPS) {
+/** RPC da varredura com o JWT do push worker: idempotente no banco; falha só loga e a varredura segue. */
+async function rpcDaVarredura(rpc, rotulo, deps) {
   try {
-    return await deps.hubPostgrestRequest('rpc/hub_campanhas_avisar_inicio', 'POST', {}, { hubPushWorker: true });
+    return await deps.hubPostgrestRequest(`rpc/${rpc}`, 'POST', {}, { hubPushWorker: true });
   } catch (err) {
-    deps.logErro('avisarInicioCampanhas falhou (best-effort, a varredura segue)', err, null);
+    deps.logErro(`${rotulo} falhou (best-effort, a varredura segue)`, err, null);
     return null;
   }
 }
+
+/** `hub_campanhas_avisar_inicio()` (CONTRATOS §8). */
+const avisarInicioCampanhas = (deps = DEFAULT_DEPS) =>
+  rpcDaVarredura('hub_campanhas_avisar_inicio', 'avisarInicioCampanhas', deps);
+
+/** `hub_campanhas_lancar_premios()` (0142): prêmio em dinheiro de campanha fechada entra no repasse. */
+const lancarPremiosCampanhas = (deps = DEFAULT_DEPS) =>
+  rpcDaVarredura('hub_campanhas_lancar_premios', 'lancarPremiosCampanhas', deps);
 
 /** Só para teste: reseta o estado do módulo entre casos (evita vazamento entre `describe`s). */
 function _resetParaTeste() {
@@ -478,6 +490,7 @@ module.exports = {
   iniciarExpurgoPeriodico,
   iniciarVarreduraPeriodica,
   avisarInicioCampanhas,
+  lancarPremiosCampanhas,
   VARREDURA_INTERVALO_MS,
   obterChave,
   classificarErroEnvio,
