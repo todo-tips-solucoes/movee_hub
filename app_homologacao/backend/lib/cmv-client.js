@@ -132,6 +132,7 @@ function segundosDeEspera(headers) {
 // Código de recusa do CMV no corpo (`{ error: "ERR_..." }`, o mesmo que a página de entrada lê): só o código, nunca texto livre.
 const CODIGO_CMV = /^ERR_[A-Z_]{1,64}$/; // sem dígitos: nem um telefone vazaria por aqui
 const SEM_TELEFONE_RECUSADO = 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED';
+const TELEFONE_INVALIDO = 'ERR_EXTERNAL_CHAT_ENTRY_INVALID_PHONE';
 
 function classificar(status, headers, cmv = '') {
   if (cmv === SEM_TELEFONE_RECUSADO) return Object.assign(new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', status), { cmv });
@@ -289,17 +290,25 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
     // Conexão (Degrau 1, pedido ao CMV) sem tocar nos chamadores. `telefone` = o do cadastro (com 55).
     async abrirConversaCanal({ telefone, nome }) {
       if (!UUID.test(entrada)) return falhar('abrirConversaCanal', new CmvErro('indisponivel', 'CMV_ENTRADA_AUSENTE', 0));
+      const entrar = (t) => {
+        if (t.semTelefone && Date.now() < semTelefoneRecusadoAte) {
+          return falhar('abrirConversaCanal', new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', 0));
+        }
+        return chamar(
+          'abrirConversaCanal', 'POST', `/external-chat-entrada/${entrada}/conversa`,
+          { ddi: '55', telefone: t.telefone, semTelefone: t.semTelefone, nome, aceite: true, website: '' },
+          { lerCorpo: true, publica: true },
+        ).catch((e) => {
+          if (t.semTelefone && e.codigo === 'CMV_TELEFONE_OBRIGATORIO') semTelefoneRecusadoAte = Date.now() + 10 * 60_000;
+          throw e;
+        });
+      };
       const t = telefoneParaEntrada(telefone);
-      if (t.semTelefone && Date.now() < semTelefoneRecusadoAte) {
-        return falhar('abrirConversaCanal', new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', 0));
-      }
-      const corpo = await chamar(
-        'abrirConversaCanal', 'POST', `/external-chat-entrada/${entrada}/conversa`,
-        { ddi: '55', telefone: t.telefone, semTelefone: t.semTelefone, nome, aceite: true, website: '' },
-        { lerCorpo: true, publica: true },
-      ).catch((e) => {
-        if (t.semTelefone && e.codigo === 'CMV_TELEFONE_OBRIGATORIO') semTelefoneRecusadoAte = Date.now() + 10 * 60_000;
-        throw e;
+      // Celular do cadastro que o CMV não aceita: entra sem telefone (a conversa é da conta, guardada no hub; o
+      // telefone não identifica ninguém aqui). Custa 1 entrada a mais, uma vez por conta×setor.
+      const corpo = await entrar(t).catch((e) => {
+        if (t.semTelefone || e.cmv !== TELEFONE_INVALIDO) throw e;
+        return entrar({ telefone: '', semTelefone: true });
       });
       const c = String(corpo?.c ?? '');
       const h = typeof corpo?.h === 'string' ? corpo.h : '';
