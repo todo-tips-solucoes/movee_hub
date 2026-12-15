@@ -53,6 +53,18 @@ function idValido(v) {
   return null;
 }
 
+/** Só a ESTRUTURA de uma resposta (nomes de campo e código ERR_), nunca valores: diagnóstico sem PII. */
+function formatoDaResposta(corpo) {
+  if (corpo === null || typeof corpo !== 'object') return `tipo=${corpo === null ? 'null' : typeof corpo}`;
+  if (Array.isArray(corpo)) return `tipo=array tam=${corpo.length}`;
+  const campos = (o) => Object.keys(o).filter((k) => /^[A-Za-z_]{1,32}$/.test(k)).slice(0, 12).join(',') || '-';
+  const sub = Object.entries(corpo)
+    .filter(([k, v]) => /^[A-Za-z_]{1,32}$/.test(k) && v && typeof v === 'object' && !Array.isArray(v))
+    .slice(0, 3).map(([k, v]) => ` ${k}.campos=${campos(v)}`).join('');
+  const err = typeof corpo.error === 'string' && /^ERR_[A-Z_]{1,64}$/.test(corpo.error) ? ` cmv=${corpo.error}` : '';
+  return `campos=${campos(corpo)}${sub}${err}`;
+}
+
 function extrairId(corpo) {
   if (!corpo || typeof corpo !== 'object') return null;
   for (const c of [corpo.id, corpo.contact?.id, corpo.data?.id]) {
@@ -242,21 +254,30 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       await chamar('atualizarConexao', 'POST', '/api/whatsapp/update', { queueIds: setorIds, greetingMessage: saudacao });
     },
 
+    // Procura nas duas grafias BR (com e sem o 9 após o DDD): o CMV guarda o número como o WhatsApp o conhece,
+    // e a busca dele é exata — sem isso, contato existente em outra grafia vira criação (que volta sem id).
     async buscarContato(numero) {
-      let corpo;
-      try {
-        corpo = await buscarContatoHttp(numero);
-      } catch (e) {
-        return falhar('buscarContato', e instanceof CmvErro ? e : new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
+      const formas = variantesTelefoneBR(numero);
+      for (const n of formas.length ? formas : [numero]) {
+        let corpo;
+        try {
+          corpo = await buscarContatoHttp(n); // eslint-disable-line no-await-in-loop
+        } catch (e) {
+          return falhar('buscarContato', e instanceof CmvErro ? e : new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
+        }
+        const id = corpo === null ? null : extrairId(corpo);
+        if (id !== null) return id;
       }
-      return corpo === null ? null : extrairId(corpo);
+      return null;
     },
 
     async criarContato({ nome, numero, cpf }) {
       const corpo = await chamar('criarContato', 'POST', '/api/contacts', comCpf({ name: nome, number: numero }, cpf), {
         lerCorpo: true,
       });
-      return extrairId(corpo);
+      const id = extrairId(corpo);
+      if (id === null) log.warn(`[cmv] criarContato sem id: ${formatoDaResposta(corpo)}`);
+      return id;
     },
 
     async atualizarContato({ id, nome, numero, cpf }) {
