@@ -28,9 +28,13 @@ export interface CampanhaItem {
   situacao: SituacaoCampanha;
   dataInicio: string;
   dataFim: string;
+  /** null também quando `foraDoTop` (o app nunca vê posição além do Top N). */
   minhaPosicao: number | null;
   minhaSituacao: SituacaoMotorista | null;
   naZonaPremio: boolean;
+  /** 0141: classificado além do Top N — a posição exata não vem. */
+  foraDoTop: boolean;
+  topN: number;
 }
 
 export interface Pesos {
@@ -61,7 +65,6 @@ export interface CampanhaDados {
   /** Data combinada de pagamento/entrega do prêmio (YYYY-MM-DD); null = sem data. */
   dataPremio: string | null;
   pracas: string[] | null;
-  turnos: string[] | null;
   modais: string[] | null;
   minTurnos: number;
   pesos: Pesos;
@@ -82,7 +85,9 @@ export interface PremioFaixa {
 
 export interface MinhaLinha {
   situacao: SituacaoMotorista;
+  /** 0141: `foraDoTop` → posicao, posicaoAnterior e acima vêm null; anterior/hipotética além do Top N também. */
   posicao: number | null;
+  foraDoTop: boolean;
   posicaoAnterior: number | null;
   nota: number | null;
   turnos: number;
@@ -96,7 +101,7 @@ export interface MinhaLinha {
   aceitas: number;
   completadas: number;
   acima: { nome: string; nota: number } | null;
-  premio: { tipo: 'objeto' | 'dinheiro'; descricao: string } | null;
+  premio: { id: number; tipo: 'objeto' | 'dinheiro'; descricao: string } | null;
   entregueEm: string | null;
   /** 0133/C7: data de pagamento GRAVADA do prêmio em dinheiro do PRÓPRIO motorista (null até exportar). */
   dataPagamento?: string | null;
@@ -114,7 +119,9 @@ export interface CampanhaTela {
   premios: PremioFaixa[];
   eu: MinhaLinha | null;
   lider: { pedidos: number } | null;
+  /** Nome histórico: traz até `topN` linhas. */
   top10: LinhaTop[];
+  topN: number;
 }
 
 /** Extrato (X2/E7): ranking só com posição + nome abreviado; o valor é só o do próprio motorista. */
@@ -126,11 +133,12 @@ export interface LinhaTopExtrato {
 export interface MinhaLinhaExtrato {
   situacao: SituacaoMotorista;
   posicao: number | null;
+  foraDoTop: boolean;
   posicaoAnterior: number | null;
   turnos: number;
   turnosValidos: number;
   valorCentavos: number;
-  premio: { tipo: 'objeto' | 'dinheiro'; descricao: string } | null;
+  premio: { id: number; tipo: 'objeto' | 'dinheiro'; descricao: string } | null;
   entregueEm: string | null;
   /** 0133/C7: data de pagamento GRAVADA do prêmio em dinheiro do PRÓPRIO motorista (null até exportar). */
   dataPagamento?: string | null;
@@ -142,6 +150,7 @@ export interface ExtratoTela {
   eu: MinhaLinhaExtrato | null;
   lider: null;
   top10: LinhaTopExtrato[];
+  topN: number;
 }
 
 export interface MotivoTurno {
@@ -169,8 +178,12 @@ export async function listarCampanhas(): Promise<CampanhaItem[]> {
   return r.itens;
 }
 
-export function buscarCampanha(id: number | string): Promise<CampanhaTela | ExtratoTela> {
-  return api.get<CampanhaTela | ExtratoTela>(`/motorista/campanhas/${encodeURIComponent(String(id))}`);
+/** `topN` ausente = servidor de antes da 0141 (janela do deploy): era o Top 10. Único lugar desse fallback. */
+const TOP_N_ANTES_DA_0141 = 10;
+
+export async function buscarCampanha(id: number | string): Promise<CampanhaTela | ExtratoTela> {
+  const t = await api.get<CampanhaTela | ExtratoTela>(`/motorista/campanhas/${encodeURIComponent(String(id))}`);
+  return { ...t, topN: t.topN ?? TOP_N_ANTES_DA_0141 };
 }
 
 /** URL da foto do prêmio (binário; o cookie httpOnly segue no `<img>`). */

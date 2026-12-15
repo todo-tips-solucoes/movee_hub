@@ -15,6 +15,7 @@ import {
   escolherCampanha,
   modoCard,
   textoComeca,
+  textoForaDoTop,
   estadoDoItem,
   faltamPontos,
   ordinal,
@@ -42,7 +43,7 @@ export function CardCampanha() {
         const m = modoCard(c);
         // O detalhe só serve para "pontos para subir" / "turnos que faltam";
         // falha = card sem essa linha.
-        if (c.tipo !== 'extrato' && m === 'andamento' && (e === 'classificado' || e === 'sem_minimo')) {
+        if (c.tipo !== 'extrato' && m === 'andamento' && ((e === 'classificado' && !c.foraDoTop) || e === 'sem_minimo')) {
           buscarCampanha(c.id)
             .then((d) => vivo && !ehExtrato(d) && setDetalhe(d))
             .catch(() => {});
@@ -89,9 +90,13 @@ export function CardCampanha() {
         {modo === 'resultado' && (
           <>
             <p className="flex flex-wrap items-baseline gap-x-2">
-              <span className="tabular text-lg font-extrabold">
-                Você ficou em <span className="text-warning">{ordinal(item.minhaPosicao as number)}</span>
-              </span>
+              {item.foraDoTop ? (
+                <span className="text-lg font-extrabold">{textoForaDoTop(item.topN, true)}</span>
+              ) : (
+                <span className="tabular text-lg font-extrabold">
+                  Você ficou em <span className="text-warning">{ordinal(item.minhaPosicao as number)}</span>
+                </span>
+              )}
             </p>
             {item.naZonaPremio && <span className={cn(seloZonaClasse, 'mt-3 inline-block')}>Ganhou prêmio</span>}
           </>
@@ -102,7 +107,13 @@ export function CardCampanha() {
         {modo === 'apurando' && (
           <p className="text-[15px] font-bold">Resultado saindo: a apuração fecha com os dados do último dia</p>
         )}
-        {modo === 'andamento' && estado === 'classificado' && (
+        {modo === 'andamento' && estado === 'classificado' && item.foraDoTop && (
+          <>
+            <p className="text-lg font-extrabold leading-tight text-warning">{textoForaDoTop(item.topN)}</p>
+            {item.naZonaPremio && <span className={cn(seloZonaClasse, 'mt-3 inline-block')}>Na zona de prêmio</span>}
+          </>
+        )}
+        {modo === 'andamento' && estado === 'classificado' && !item.foraDoTop && (
           <>
             <p className="flex flex-wrap items-baseline gap-x-2">
               <span className="tabular text-5xl font-extrabold leading-none text-warning">{ordinal(item.minhaPosicao as number)}</span>
