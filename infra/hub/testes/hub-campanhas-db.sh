@@ -34,6 +34,8 @@
 #   CAMP_NEG=desconsiderar -> (0134) predicado unico de turno desconsiderado SEMPRE vazio, aplicado depois da reaplicacao da 0134 (prova: os checks 0134 de nota/extrato/lista devem FALHAR)
 #   CAMP_NEG=retroativa -> (0135) lancar volta ao corpo da 0133 (fim < hoje recusa), aplicado depois da reaplicacao da 0135 (prova: os checks 0135 de fim recente/limite 92 devem FALHAR)
 #   CAMP_NEG=top20     -> (0141) hub_campanha_app_top_n() devolve 1000 (prova: os checks 0141 de corte devem FALHAR)
+#   CAMP_NEG=premio-fechamento -> (0142) fechar_interno sem o lancamento (prova: S1/S2/S3 devem FALHAR)
+#   CAMP_NEG=premio-planilha   -> (0142) interno e varredura sem o filtro PLANILHA (prova: S6 deve FALHAR)
 #   CAMP_NEG=escopo    -> remove a policy de escopo de "Campanha" (prova (b): a leitura direta vaza)
 #   CAMP_NEG=excluir   -> (so na secao 0128) remove a checagem de lancada_em de hub_campanha_excluir E desliga o gatilho de DELETE
 #                         (0128: sem os DOIS, a lancada nao e apagada; so a RPC sem o gatilho daria o mesmo token)
@@ -1531,6 +1533,168 @@ L21="$(app "$(TC 21)" "SELECT hub_motorista_campanhas();" | jq -c --argjson id $
 check "0141/lista: o 20o tem minhaPosicao=20; o 21o tem minhaPosicao nula e foraDoTop" "$L20|$L21" "[20,false,20]|[null,true,20]"
 check "0141/hub: o painel segue vendo os 25 classificados (o corte e so do app)" "$(rpc $ADM9 $E9008 9008 "SELECT count(*) FROM hub_campanha_ranking($TOPC,'classificado',100,0);")" "25"
 check "0141: hub_campanha_app_top_n nao altera privilegios das RPCs do app (authenticated executa as duas)" "$(own "SELECT has_function_privilege('authenticated','hub_motorista_campanha(integer)','EXECUTE')::text||has_function_privilege('authenticated','hub_motorista_campanhas()','EXECUTE')::text")" "truetrue"
+
+
+# ==== 0142: premio em dinheiro lancado no repasse no fechamento (sem planilha) ====
+echo "--- 0142: premio em dinheiro direto no repasse ---"
+# Ambiente: campanha, entregadores e repasse da MOVEE (6) — uma conta tem UM entregador (idx_entregador_motorista_id_unico),
+# entao o vencedor pago pelo repasse da 6 e entregador da 6. Caio comeca SEM vinculo a conta (vinculo tardio, como no robo).
+psql_t -q -v ON_ERROR_STOP=1 <<'SQL' || { echo "FAIL: seed 0142"; exit 1; }
+INSERT INTO "AdiantamentoConfiguracao" (id_empresa, versao, timezone, dias_habilitados, horario_abertura, horario_corte, percentual, taxa_fixa, fonte_producao, categorias_producao, previsao_pagamento_texto, descricao_pix_modelo, apuracao_dia_inicio, apuracao_dias_ate_repasse, apuracao_data_base, categorias_extrato)
+VALUES (6, 142, 'America/Sao_Paulo', ARRAY[0,1,2,3,4,5,6]::smallint[], '00:00', '23:59', 60.00, 0.35, 'financeiro_lancamento', ARRAY['Corrida'], 'x', 'x {nome}', 1, 2, 'data_lancamento', ARRAY['Corrida']);
+INSERT INTO "ModuloEntidade" (modulo_id, empresa_id, ativo)
+SELECT m.id, 6, true FROM "Modulo" m WHERE m.codigo = 'campanhas'
+  AND NOT EXISTS (SELECT 1 FROM "ModuloEntidade" x WHERE x.modulo_id = m.id AND x.empresa_id = 6);
+INSERT INTO "Usuario" (email, senha_hash, nome) VALUES ('adm6@example.com','x','Adm 6');
+INSERT INTO "UsuarioEntidade" (usuario_id, empresa_id, papel_id, ativo)
+VALUES ((SELECT id FROM "Usuario" WHERE email='adm6@example.com'), 6, (SELECT id FROM "Papel" WHERE nome='admin_entidade'), true);
+INSERT INTO "ContaMotorista" (cnpj_prestador, nome) VALUES ('90600000000001','Vera Seis'),('90600000000002','Caio Seis');
+INSERT INTO "Entregador" (id_empresa, id_externo, nome, motorista_id, dados_entrego_json) VALUES
+  (6, gen_random_uuid(), 'Vera Seis', (SELECT id FROM "ContaMotorista" WHERE cnpj_prestador='90600000000001'), '{"informacoesEntrega":{"modal":"MOTO"}}'),
+  (6, gen_random_uuid(), 'Caio Seis', NULL, '{"informacoesEntrega":{"modal":"MOTO"}}');
+INSERT INTO "ImportacaoArquivo" (id_empresa, tipo, hash_sha256, status) VALUES (6,'performance',md5('0142a')||md5('0142b'),'completed');
+INSERT INTO "PerformanceTurno" (id_empresa, importacao_id, entregador_id, data_periodo, periodo, duracao, subpraca,
+       corridas_ofertadas, corridas_aceitas, corridas_completadas, pedidos_concluidos, tempo_disponivel, hash_linha)
+SELECT 6, (SELECT id FROM "ImportacaoArquivo" WHERE hash_sha256=md5('0142a')||md5('0142b')), e.id, d::date, 'JANTAR 18H-22H', interval '4 hours', 'SAO PAULO',
+       10, CASE WHEN e.nome='Vera Seis' THEN 9 ELSE 8 END, 8, 5, interval '3 hours', md5(e.id::text||d::text||'v142')||md5(d::text||e.id::text||'v142')
+FROM "Entregador" e CROSS JOIN generate_series('2027-06-01'::date,'2027-06-03'::date,'1 day') d WHERE e.id_empresa=6 AND e.nome IN ('Vera Seis','Caio Seis');
+REFRESH MATERIALIZED VIEW mv_performance_dia;
+SQL
+VERA=90600000000001; CAIO=90600000000002
+ADM6='adm6@example.com'; E6='[6]'
+PREM2='[{"posicaoDe":1,"posicaoAte":1,"tipo":"dinheiro","descricao":"R$ 22.500","valorCentavos":2250000},{"posicaoDe":2,"posicaoAte":2,"tipo":"dinheiro","descricao":"R$ 8.000","valorCentavos":800000}]'
+pbody() { body "$1" 2027-06-01 2027-06-03 null null null 1 100 0 0 0 "$NOCUT" "$PREM2" | jq -c '.visivelApp=false'; }
+lanc() { own "SELECT count(*)||'|'||COALESCE(string_agg(l.cnpj_prestador||':'||l.valor||':'||l.data_pagamento, ',' ORDER BY l.data_pagamento, l.valor DESC),'') FROM \"LancamentoExterno\" l WHERE l.tipo='PREMIO_CAMPANHA' AND l.id_empresa=6"; }
+venc() { own "SELECT string_agg(v.posicao||':'||(v.lancamento_externo_id IS NOT NULL)||':'||COALESCE(v.pendencia,'-')||':'||COALESCE(v.data_pagamento::text,'-'), ',' ORDER BY v.posicao) FROM \"CampanhaVencedor\" v WHERE v.campanha_id=$1"; }
+# as secoes de idempotencia reaplicam a 0133 (salvar com o teto antigo de R$ 5.000): o corpo vivo e o da 0139
+check "0142: 0139 reaplicada (corpo vivo do salvar) sem erro" "$(psql_relaxed -v ON_ERROR_STOP=1 -q -f - < "$HUB_DIR/migrations/0139_campanhas_premio_sem_teto.sql" 2>&1 | grep -c ERROR)" "0"
+# PZ: campanha da MOVEE fechada ANTES da 0142 (fechamento sem o lancamento) => o dinheiro dela espera a planilha.
+hoje 2027-05-25; hora 09:00
+PZ="$(salvar $ADM6 $E6 6 NULL "$(pbody 'Premio antes da 0142')")"
+rpc $ADM6 $E6 6 "SELECT hub_campanha_lancar($PZ);" >/dev/null
+# corpo de antes da 0142: as secoes de idempotencia podem ja ter reposto o da 0132; senao, tira o lancamento
+[ "$(own "SELECT pg_get_functiondef('hub_campanha_fechar_interno(integer)'::regprocedure) ~ 'lancar_premios_interno'")" = t ] \
+  && patch_fn 'hub_campanha_fechar_interno(integer)' 's/PERFORM hub_campanha_lancar_premios_interno(p_id);/NULL;/'
+hoje 2027-06-10
+rpc $ADM6 $E6 6 "SELECT hub_campanha_fechar($PZ);" >/dev/null
+check "0142/PZ: campanha da Movee fechada antes da 0142, dinheiro nao exportado e sem lancamento" \
+  "$(own "SELECT count(*) FROM \"CampanhaVencedor\" WHERE campanha_id=$PZ AND exportado_em IS NULL AND lancamento_externo_id IS NULL")" "2"
+# P0 (1a aplicacao): vencedor de dinheiro ainda nao exportado ANTES da 0142 fica na planilha. Simulado tirando as colunas
+# e reaplicando: o DO so marca quando cria as colunas. Antes, conta os de dinheiro nao exportados das secoes anteriores.
+own "ALTER TABLE \"CampanhaVencedor\" DROP COLUMN pendencia, DROP COLUMN lancamento_externo_id" >/dev/null
+N_ANT="$(own "SELECT count(*) FROM \"CampanhaVencedor\" v JOIN \"CampanhaPremio\" p ON p.id=v.premio_id AND p.tipo='dinheiro' WHERE v.exportado_em IS NULL")"
+for i in 1 2; do
+  R11="$(psql_relaxed -v ON_ERROR_STOP=1 -q -f - < "$HUB_DIR/migrations/0142_campanhas_premio_no_repasse.sql" 2>&1 | grep -c ERROR)"
+  check "migration 0142 reaplicada ($i) sem erro" "$R11" "0"
+done
+check "0142/P0: ha vencedor de dinheiro nao exportado de antes (pre-condicao do teste)" "$([ "$N_ANT" -gt 0 ] && echo sim)" "sim"
+check "0142/P0: TODO vencedor de dinheiro nao exportado de antes ficou PLANILHA; exportados e objetos ficaram sem pendencia" \
+  "$(own "SELECT count(*) FILTER (WHERE v.pendencia='PLANILHA')||'|'||count(*) FILTER (WHERE v.pendencia IS NOT NULL AND NOT (p.tipo='dinheiro' AND v.exportado_em IS NULL)) FROM \"CampanhaVencedor\" v JOIN \"CampanhaPremio\" p ON p.id=v.premio_id")" "$N_ANT|0"
+
+ADM6ID="$(own "SELECT id FROM \"Usuario\" WHERE email='$ADM6'")"
+
+hoje 2027-05-25; hora 09:00
+P1="$(salvar $ADM6 $E6 6 NULL "$(pbody 'Premio repasse 1')")"
+P2="$(salvar $ADM6 $E6 6 NULL "$(pbody 'Premio repasse 2 (mesmo dia)')")"
+P3="$(salvar $ADM6 $E6 6 NULL "$(pbody 'Premio repasse 3 (data futura)')")"
+for p in $P1 $P2 $P3; do rpc $ADM6 $E6 6 "SELECT hub_campanha_lancar($p);" >/dev/null; done
+own "UPDATE \"Campanha\" SET data_premio = '2027-06-20' WHERE id = $P3" >/dev/null
+check "0142: seed — 3 campanhas lancadas" "$(own "SELECT count(*) FROM \"Campanha\" WHERE id IN ($P1,$P2,$P3) AND lancada_em IS NOT NULL")" "3"
+
+if [ "${CAMP_NEG:-}" = premio-fechamento ]; then
+  patch_fn 'hub_campanha_fechar_interno(integer)' 's/PERFORM hub_campanha_lancar_premios_interno(p_id);/NULL;/'
+  echo "NEG premio-fechamento: fechar_interno sem o lancamento (conferido pelo patch_fn)"
+fi
+if [ "${CAMP_NEG:-}" = premio-planilha ]; then
+  patch_fn 'hub_campanha_lancar_premios_interno(integer)' "s/AND v.pendencia IS DISTINCT FROM 'PLANILHA'//"
+  patch_fn 'hub_campanhas_lancar_premios()' "s/AND v.pendencia IS DISTINCT FROM 'PLANILHA'//"
+  echo "NEG premio-planilha: interno e varredura sem o filtro PLANILHA (conferido pelo patch_fn)"
+fi
+
+hoje 2027-06-10
+rpc $ADM6 $E6 6 "SELECT hub_campanha_fechar($P1);" >/dev/null
+check "0142/S1: fechar lanca o 1o no repasse com o valor da CAMPANHA (R\$ 22.500, sem teto), no dia; o 2o sem entregador na 6 fica pendente" \
+  "$(lanc)|$(venc $P1)" "1|$VERA:22500.00:2027-06-10|1:true:-:2027-06-10,2:false:CNPJ_SEM_MOTORISTA:-"
+check "0142/S1: o lancamento e de quem lancou a campanha, com observacao da campanha e posicao" \
+  "$(own "SELECT (l.criado_por = $ADM6ID)::text||'|'||l.observacao FROM \"LancamentoExterno\" l JOIN \"CampanhaVencedor\" v ON v.lancamento_externo_id = l.id WHERE v.campanha_id=$P1 AND v.posicao=1")" \
+  "true|Campanha Premio repasse 1 — 1º lugar"
+check "0142/S1: vencedores do hub trazem lancamento_externo_id e pendencia" \
+  "$(rpc $ADM6 $E6 6 "SELECT string_agg(posicao||':'||(lancamento_externo_id IS NOT NULL)||':'||COALESCE(pendencia,'-'), ',' ORDER BY posicao) FROM hub_campanha_vencedores($P1);")" \
+  "1:true:-,2:false:CNPJ_SEM_MOTORISTA"
+
+# S2: mesma pessoa, segunda campanha fechada no mesmo dia => proximo dia livre (chave do lancamento e 1 por dia)
+rpc $ADM6 $E6 6 "SELECT hub_campanha_fechar($P2);" >/dev/null
+check "0142/S2: 2a campanha no mesmo dia vai para o dia seguinte (ninguem some, ninguem colide)" \
+  "$(lanc)|$(venc $P2)" "2|$VERA:22500.00:2027-06-10,$VERA:22500.00:2027-06-11|1:true:-:2027-06-11,2:false:CNPJ_SEM_MOTORISTA:-"
+
+# S3: data do premio no futuro => espera; a varredura lanca quando a data chega
+rpc $ADM6 $E6 6 "SELECT hub_campanha_fechar($P3);" >/dev/null
+check "0142/S3: data do premio depois de amanha => AGUARDANDO_DATA, nada lancado" "$(lanc | cut -d'|' -f1)|$(venc $P3)" \
+  "2|1:false:AGUARDANDO_DATA:-,2:false:CNPJ_SEM_MOTORISTA:-"
+check "0142/S3: varredura antes da data nao lanca (0)" "$(worker "SELECT hub_campanhas_lancar_premios();")" "0"
+check "0142/S3: baixar a planilha NAO carimba quem o automatico vai lancar (AGUARDANDO_DATA / CNPJ sem motorista)" \
+  "$(rpc $ADM6 $E6 6 "SELECT count(*) FROM hub_campanha_marcar_exportado($P3);")|$(venc $P3)" \
+  "0|1:false:AGUARDANDO_DATA:-,2:false:CNPJ_SEM_MOTORISTA:-"
+
+# S4: pendencia resolvida depois (Caio e vinculado a conta: vinculo tardio) + data chega => a varredura lanca tudo o que faltava
+own "UPDATE \"Entregador\" SET motorista_id = (SELECT id FROM \"ContaMotorista\" WHERE cnpj_prestador='$CAIO') WHERE id_empresa=6 AND nome='Caio Seis'" >/dev/null
+hoje 2027-06-19
+check "0142/S4: varredura lanca 3 (Caio P1 hoje, Caio P2 no dia livre 20/06, Vera P3 na data 20/06)" "$(worker "SELECT hub_campanhas_lancar_premios();")" "3"
+check "0142/S4: o 3o do Caio cai no dia livre 21/06 = depois de amanha => espera" "$(venc $P3)" "1:true:-:2027-06-20,2:false:AGUARDANDO_DATA:-"
+hoje 2027-06-20
+check "0142/S4: no dia seguinte a varredura lanca o que faltava (1)" "$(worker "SELECT hub_campanhas_lancar_premios();")" "1"
+check "0142/S4: valores da campanha (R\$ 8.000 do Caio); datas: hoje para os atrasados, data do premio e dia livre" \
+  "$(lanc)" "6|$VERA:22500.00:2027-06-10,$VERA:22500.00:2027-06-11,$CAIO:8000.00:2027-06-19,$VERA:22500.00:2027-06-20,$CAIO:8000.00:2027-06-20,$CAIO:8000.00:2027-06-21"
+check "0142/S4: nenhum vencedor de dinheiro das 3 campanhas ficou pendente" \
+  "$(own "SELECT count(*) FROM \"CampanhaVencedor\" WHERE campanha_id IN ($P1,$P2,$P3) AND (lancamento_externo_id IS NULL OR pendencia IS NOT NULL OR exportado_em IS NULL)")" "0"
+check "0142/S4: varredura de novo = 0 (idempotente; nao lanca em dobro)" "$(worker "SELECT hub_campanhas_lancar_premios();")|$(lanc | cut -d'|' -f1)" "0|6"
+
+# S5: a planilha nao paga em dobro: baixar de novo devolve as datas ja lancadas; reimportar = JA_APLICADO
+check "0142/S5: a planilha de uma campanha lancada sai vazia (ja esta no repasse) e nao muda nada" \
+  "$(rpc $ADM6 $E6 6 "SELECT count(*) FROM hub_campanha_marcar_exportado($P1);")|$(venc $P1)" \
+  "0|1:true:-:2027-06-10,2:true:-:2027-06-19"
+# a planilha valida a data pelo relogio REAL (datas de 2027 cairiam em DATA_FORA_DA_FAIXA): chama o miolo que ela usa
+gr() { own "SELECT situacao FROM hub_lancamento_externo_gravar('PREMIO_CAMPANHA', 1::smallint, '$1', '$2', $3, NULL, $ADM6ID, hub_adiantamento_config_vigente(6))"; }
+check "0142/S5: reimportar as linhas da planilha => JA_APLICADO (mesmo valor) / VALOR_DIVERGENTE (outro), nada novo" \
+  "$(gr $VERA 2027-06-10 22500.00),$(gr $CAIO 2027-06-19 8000.00),$(gr $CAIO 2027-06-19 7999.99)|$(lanc | cut -d'|' -f1)" \
+  "JA_APLICADO,JA_APLICADO,VALOR_DIVERGENTE|6"
+
+# S6: o que estava na planilha antes da 0142 continua na planilha (a varredura nao toca)
+check "0142/S6: a campanha da Movee de antes da 0142 segue na planilha (sem lancamento, sem exportar)" \
+  "$(venc $PZ)" "1:false:PLANILHA:-,2:false:PLANILHA:-"
+check "0142/S6: varredura nao lanca nem muda os PLANILHA de antes" \
+  "$(own "SELECT count(*) FROM \"CampanhaVencedor\" WHERE pendencia='PLANILHA' AND exportado_em IS NULL AND lancamento_externo_id IS NULL")" "$N_ANT"
+
+# S7: dia livre tambem desvia de premio AVULSO da planilha (colidiria na chave do lancamento)
+check "0142/S7: premio avulso gravado (como a planilha faria)" "$(gr $VERA 2027-06-21 50.00)" "APLICADA"
+check "0142/S7: dia livre pula o 20/06 (campanha) e o 21/06 (avulso da planilha)" "$(own "SELECT hub_campanha_dia_livre('$VERA', '2027-06-20')")" "2027-06-22"
+
+# S10: teto de R$ 100.000 no automatico (decisao do operador 2026-12-15): 100.000,00 entra; 100.000,01 fica pendente
+PTT='[{"posicaoDe":1,"posicaoAte":1,"tipo":"dinheiro","descricao":"R$ 100.000","valorCentavos":10000000},{"posicaoDe":2,"posicaoAte":2,"tipo":"dinheiro","descricao":"R$ 100.000,01","valorCentavos":10000001}]'
+hoje 2027-05-25
+PT="$(salvar $ADM6 $E6 6 NULL "$(body 'Premio teto' 2027-06-01 2027-06-03 null null null 1 100 0 0 0 "$NOCUT" "$PTT")")"
+rpc $ADM6 $E6 6 "SELECT hub_campanha_lancar($PT);" >/dev/null
+hoje 2027-06-25
+rpc $ADM6 $E6 6 "SELECT hub_campanha_fechar($PT);" >/dev/null
+check "0142/S10: R\$ 100.000,00 entra no repasse; R\$ 100.000,01 fica VALOR_ACIMA_DO_TETO (sem lancamento)" \
+  "$(own "SELECT string_agg(v.posicao||':'||(v.lancamento_externo_id IS NOT NULL)||':'||COALESCE(v.pendencia,'-')||':'||COALESCE(l.valor::text,'-'), ',' ORDER BY v.posicao) FROM \"CampanhaVencedor\" v LEFT JOIN \"LancamentoExterno\" l ON l.id=v.lancamento_externo_id WHERE v.campanha_id=$PT")" \
+  "1:true:-:100000.00,2:false:VALOR_ACIMA_DO_TETO:-"
+check "0142/S10: a planilha nao carimba o acima do teto (ela recusaria igual)" "$(rpc $ADM6 $E6 6 "SELECT count(*) FROM hub_campanha_marcar_exportado($PT);")" "0"
+check "0142/S10: teto e funcao unica: planilha 5.000 / premio 100.000" "$(own "SELECT hub_lancamento_externo_teto('ADIANTAMENTO')||'|'||hub_lancamento_externo_teto('PREMIO_CAMPANHA')")" "5000.00|100000.00"
+
+# S9: o financeiro exclui um premio lancado sozinho => exclusao passa, vencedor fica EXCLUIDO e nao e relancado
+LX="$(own "SELECT lancamento_externo_id FROM \"CampanhaVencedor\" WHERE campanha_id=$P2 AND posicao=1")"
+own "DELETE FROM \"LancamentoExterno\" WHERE id=$LX" >/dev/null
+check "0142/S9: exclusao do lancamento automatico passa e o vencedor fica EXCLUIDO (carimbado, sem vinculo)" \
+  "$(own "SELECT count(*) FROM \"LancamentoExterno\" WHERE id=$LX")|$(venc $P2)" "0|1:false:EXCLUIDO:2027-06-11,2:true:-:2027-06-20"
+check "0142/S9: varredura nao relanca o excluido" "$(worker "SELECT hub_campanhas_lancar_premios();")|$(venc $P2 | cut -d, -f1)" "0|1:false:EXCLUIDO:2027-06-11"
+
+# S8: seguranca — internas sem EXECUTE; a varredura exige o push worker
+check "0142/S8: internas NAO executaveis por authenticated nem PUBLIC" \
+  "$(own "SELECT bool_or(has_function_privilege(r, f, 'EXECUTE'))::text FROM unnest(ARRAY['authenticated','public']) r, unnest(ARRAY['hub_lancamento_externo_gravar(text,smallint,text,date,numeric,text,integer,\"AdiantamentoConfiguracao\")','hub_campanha_dia_livre(text,date)','hub_campanha_lancar_premios_interno(integer)']) f")" "false"
+check "0142/S8: varredura por usuario comum => PERMISSAO_NEGADA" "$(tok "$(rpc $ADM6 $E6 6 "SELECT hub_campanhas_lancar_premios();")")" "PERMISSAO_NEGADA"
+check "0142/S8: gatilho do vencedor libera so as 2 colunas novas (posicao segue imutavel)" \
+  "$(tok "$(ownx "UPDATE \"CampanhaVencedor\" SET posicao = posicao + 100 WHERE campanha_id=$P1 AND posicao=1")")" "CAMPANHA_IMUTAVEL"
 
 echo "===================================================================="
 echo "CAMPANHAS-DB${CAMP_NEG:+ (controle negativo: $CAMP_NEG)}: PASS=$passes FAIL=$fails"

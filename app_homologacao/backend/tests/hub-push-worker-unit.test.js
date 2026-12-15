@@ -36,6 +36,7 @@ const {
   iniciarExpurgoPeriodico,
   iniciarVarreduraPeriodica,
   avisarInicioCampanhas,
+  lancarPremiosCampanhas,
   VARREDURA_INTERVALO_MS,
   classificarErroEnvio,
   executarComPool,
@@ -445,8 +446,12 @@ describe('iniciarVarreduraPeriodica (avisos do sistema)', () => {
     assert.equal(consultas.length, 0, 'não roda no agendamento: o boot já faz a retomada');
     tick();
     await new Promise((r) => setTimeout(r, 5));
-    // Campanhas: o aviso de início é enfileirado ANTES da retomada, no mesmo tick.
-    assert.deepEqual(consultas, ['rpc/hub_campanhas_avisar_inicio', 'Aviso?status=in.(na_fila,em_andamento)&select=id']);
+    // Campanhas: o aviso de início é enfileirado ANTES da retomada, no mesmo tick; os prêmios (0142) por último.
+    assert.deepEqual(consultas, [
+      'rpc/hub_campanhas_avisar_inicio',
+      'Aviso?status=in.(na_fila,em_andamento)&select=id',
+      'rpc/hub_campanhas_lancar_premios',
+    ]);
   });
 
   test('campanhas: avisar_inicio usa o JWT do push worker; a falha loga e a retomada ainda roda', async () => {
@@ -469,6 +474,30 @@ describe('iniciarVarreduraPeriodica (avisos do sistema)', () => {
     assert.equal(chamadas[0].method, 'POST');
     assert.ok(chamadas.some((c) => c.endpoint.startsWith('Aviso?status=in.')), 'a retomada dos avisos NÃO pode ser derrubada');
     assert.ok(logs.some((m) => m.includes('avisarInicioCampanhas')));
+  });
+
+  test('lancar_premios usa o JWT do push worker; a falha loga e a retomada ainda roda', async () => {
+    let tick = null;
+    const chamadas = [];
+    const logs = [];
+    const deps = criarDepsBase({
+      hubPostgrestRequest: async (endpoint, method, body, claims) => {
+        chamadas.push({ endpoint, method, claims });
+        if (endpoint === 'rpc/hub_campanhas_lancar_premios') throw new Error('RPC fora do ar (simulado)');
+        return [];
+      },
+      logErro: (msg) => logs.push(msg),
+      agendarIntervalo: (fn) => { tick = fn; return 'handle'; },
+    });
+    iniciarVarreduraPeriodica(deps);
+    tick();
+    await new Promise((r) => setTimeout(r, 10));
+    const premios = chamadas.find((c) => c.endpoint === 'rpc/hub_campanhas_lancar_premios');
+    assert.deepEqual(premios && premios.claims, { hubPushWorker: true });
+    assert.equal(premios.method, 'POST');
+    assert.ok(chamadas.some((c) => c.endpoint.startsWith('Aviso?status=in.')), 'a retomada dos avisos NÃO pode ser derrubada');
+    assert.ok(logs.some((m) => m.includes('lancarPremiosCampanhas')));
+    assert.equal(await lancarPremiosCampanhas(criarDepsBase({ hubPostgrestRequest: async () => { throw new Error('x'); } })), null);
   });
 
   test('avisarInicioCampanhas devolve null (não lança) quando a RPC falha', async () => {

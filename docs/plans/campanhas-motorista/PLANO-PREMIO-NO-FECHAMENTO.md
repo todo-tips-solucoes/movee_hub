@@ -166,3 +166,34 @@ Nenhuma regra é redigitada.
 ## 7. Fora do escopo
 
 Prêmio de objeto (segue a entrega manual); campanha de empresa fora do grupo Movee (fica como pendência visível).
+
+## 8. Implementação e revisões (2026-12-15, migration 0142)
+
+Mudanças em relação ao desenho acima, todas medidas:
+
+- **Pendência registrada para tudo:** não existe a coluna `premio_no_repasse` em `Campanha`. Vencedor de dinheiro não
+  exportado no momento da 0142 fica `pendencia='PLANILHA'` (só na 1ª aplicação); o resto é decidido pelo vencedor.
+- **A planilha só trata o que o automático não trata** (`hub_campanha_marcar_exportado` e `precisaPlanilha()` no hub,
+  mesma regra): pendência nula, `PLANILHA` ou `FORA_DO_GRUPO_MOVEE`. As outras pendências o sistema retenta sozinho
+  na varredura (o "hoje" avança, a configuração aparece, o vínculo do motorista chega); carimbar pela planilha as
+  tiraria da automação. Já lançado no repasse não volta na planilha. Textos da coluna: `No repasse`,
+  `Entra no repasse em dd/mm`, `CNPJ sem motorista cadastrado` (rótulo do Lançamento externo),
+  `Ainda não entrou no repasse: o sistema tenta de novo`, `Lançamento excluído do repasse`.
+- **Excluir o lançamento automático** no Lançamento externo (auditado) é permitido: o vencedor fica `EXCLUIDO` e o
+  automático não relança (não desfaz a decisão do financeiro); a planilha volta para relançar à mão.
+- **Travas:** repasse(6) antes da exportação da campanha, ordem única (a varredura passa por várias empresas numa
+  transação; a ordem inversa dava deadlock com o fechamento de outra empresa). O lançamento no fechamento roda dentro
+  da importação e segura a trava do repasse até o fim dela — aceito: acontece uma vez por campanha.
+- **Dia livre por CNPJ** (sem filtro de empresa): a chave do lançamento é `(6, cnpj, dia, tipo)`.
+- **Vencedor tem de ser entregador da 6:** uma conta tem um só entregador (`idx_entregador_motorista_id_unico`) e o
+  lançamento é da 6. Campanha de filial cai em `CNPJ_SEM_MOTORISTA` — igual à planilha hoje.
+- **Teto de R$ 100.000 por prêmio também no automático** (decisão do operador de 2026-12-15, depois de a revisão
+  apontar que um prêmio digitado errado entraria no repasse sem conferência humana). O teto por tipo virou função
+  única, `hub_lancamento_externo_teto()`, usada pela planilha e pelo automático. Acima dele o prêmio fica pendente
+  (`VALOR_ACIMA_DO_TETO`, "Acima do teto de R$ 100.000,00: conferir o valor do prêmio") e também não vai para a
+  planilha, que recusaria igual.
+- **Ordem do deploy:** migration 0142 → backend → frontend_v2. Frontend novo sem a migration esconderia o botão da
+  planilha sem que nada fosse lançado.
+- Revisões recusadas com motivo: `criado_por = lancada_por` (não há usuário de sistema; a observação diz a campanha);
+  índice parcial guarda vencedores de objeto para sempre (custo desprezível); teto de data por fuso da configuração
+  (a 6 é São Paulo).

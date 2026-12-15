@@ -9,7 +9,7 @@
 #   (b) lançada: sem caminho de edição na UI; PUT direto -> 409 CAMPANHA_IMUTAVEL
 #   (c) recalcular (hub_campanhas_recalcular_ativas, como o gancho) -> ranking, abas, contagens;
 #       financeiro enxerga
-#   (d) app: login -> card -> tela (pódio, top 10 abreviado, indicadores; nenhum sobrenome de
+#   (d) app: login -> card -> tela (pódio, Top 20 abreviado, indicadores; nenhum sobrenome de
 #       terceiro no DOM/HTML/JSON); 2º motorista abaixo do corte vê "fora do ranking" + hipotética
 #   (e) fechar -> hub mostra vencedores; entrega do objeto; planilha de prêmios em dinheiro
 #       (cabeçalho = CABECALHO_ESPERADO e lida pelo PARSER REAL do lançamento externo); app: "Resultado final"
@@ -383,6 +383,12 @@ SQL
 fi
 
 if tem_fase 4; then
+  # 0142: o fechamento TENTOU lançar no repasse; sem apuração neste stack, os de dinheiro ficam pendentes, sem lançamento.
+  echo "0142: pendências registradas no fechamento: $(own "SELECT string_agg(posicao||':'||COALESCE(pendencia,'-'), ',' ORDER BY posicao) FROM \"CampanhaVencedor\" WHERE campanha_id=$CAMP_ID")"
+  check "0142/banco: o fechamento registrou pendência nos de dinheiro e não lançou nada ($CAMP_ID)" \
+    "$(own "SELECT string_agg(v.posicao||':'||(v.pendencia IS NOT NULL)||':'||(v.lancamento_externo_id IS NOT NULL), ',' ORDER BY v.posicao) FROM \"CampanhaVencedor\" v JOIN \"CampanhaPremio\" p ON p.id=v.premio_id WHERE v.campanha_id=$CAMP_ID AND p.tipo='dinheiro'")" "2:true:false,3:true:false"
+  # A planilha segue valendo para campanha fechada ANTES da 0142 (a 0142 marca essas com PLANILHA): simula uma.
+  own "UPDATE \"CampanhaVencedor\" SET pendencia='PLANILHA' WHERE campanha_id=$CAMP_ID AND exportado_em IS NULL AND pendencia IS NOT NULL" >/dev/null
   rm -f "$DL"/premios.xlsx "$DL"/ranking.csv
   roda_fase 4 04-hub-fechar-vencedores CAMP_ID="$CAMP_ID"
   echo "--- planilha de prêmios em dinheiro: cabeçalho e linhas (lida pelo PARSER REAL do lançamento externo) ---"
@@ -625,6 +631,12 @@ if tem_fase 11 || tem_fase 12 || tem_fase 13 || tem_fase 14; then
     check "h/banco: vencedores (Bruno 1º objeto; Carla 2ª dinheiro), sem data de pagamento antes da planilha" \
       "$(own "SELECT string_agg(v.posicao||':'||e.nome||':'||p.tipo||':'||COALESCE(v.data_pagamento::text,'-'), ' | ' ORDER BY v.posicao) FROM \"CampanhaVencedor\" v JOIN \"Entregador\" e ON e.id=v.entregador_id JOIN \"CampanhaPremio\" p ON p.id=v.premio_id WHERE v.campanha_id=$P1")" \
       "1:Bruno Teixeira Souza:objeto:- | 2:Carla Dias Moreira:dinheiro:-"
+    # 0142: o fechamento TENTOU lançar no repasse; sem apuração neste stack, os de dinheiro ficam pendentes, sem lançamento.
+    echo "0142: pendências registradas no fechamento: $(own "SELECT string_agg(posicao||':'||COALESCE(pendencia,'-'), ',' ORDER BY posicao) FROM \"CampanhaVencedor\" WHERE campanha_id=$P1")"
+    check "0142/banco: o fechamento registrou pendência nos de dinheiro e não lançou nada ($P1)" \
+      "$(own "SELECT string_agg(v.posicao||':'||(v.pendencia IS NOT NULL)||':'||(v.lancamento_externo_id IS NOT NULL), ',' ORDER BY v.posicao) FROM \"CampanhaVencedor\" v JOIN \"CampanhaPremio\" p ON p.id=v.premio_id WHERE v.campanha_id=$P1 AND p.tipo='dinheiro'")" "2:true:false"
+    # A planilha segue valendo para campanha fechada ANTES da 0142 (a 0142 marca essas com PLANILHA): simula uma.
+    own "UPDATE \"CampanhaVencedor\" SET pendencia='PLANILHA' WHERE campanha_id=$P1 AND exportado_em IS NULL AND pendencia IS NOT NULL" >/dev/null
   fi
   T6="$(date -u -d "$T + 6 day" +%F)"; T8="$(date -u -d "$T + 8 day" +%F)"
 fi

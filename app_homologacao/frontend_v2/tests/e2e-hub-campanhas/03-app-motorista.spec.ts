@@ -30,11 +30,11 @@ test('d) classificada: card na Início, tela da campanha, pódio, top 10 abrevia
   await expect(minha).toContainText('4º');
   await expect(minha).not.toContainText(/\bde 4\b/);
 
-  // pódio (1º–3º) e top 10 com nome + inicial
+  // pódio (1º–3º) e Top 20 (0141) com nome + inicial
   const podio = page.getByRole('region', { name: 'Pódio' });
   await expect(podio).toBeVisible();
   for (const abrev of ['Aline S.', 'Bruno S.', 'Carla M.']) await expect(podio).toContainText(abrev);
-  const top = page.getByRole('region', { name: /Top 10/ });
+  const top = page.getByRole('region', { name: /Top 20/ });
   await expect(top).toBeVisible();
   await expect(top).toContainText(/Você|Eva L\./); // a própria linha pode vir como "Você"
 

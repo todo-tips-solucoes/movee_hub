@@ -59,7 +59,9 @@ import {
   fechamentoExtrato,
   hojeSP,
   podeFecharAntecipado,
+  precisaPlanilha,
   resumoCriterios,
+  situacaoDinheiro,
   resumoPesos,
   rotuloFaixa,
   textoCategorias,
@@ -293,10 +295,13 @@ function VencedoresSecao({
   campanha,
   podeEntregar,
   onMudou,
+  onPlanilha,
 }: {
   campanha: CampanhaDetalhe;
   podeEntregar: boolean;
   onMudou: () => void;
+  /** 0142: avisa a página se algum prêmio em dinheiro ainda depende da planilha (mostra o botão). */
+  onPlanilha: (precisa: boolean) => void;
 }) {
   const [itens, setItens] = useState<Vencedor[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -307,9 +312,13 @@ function VencedoresSecao({
       .then((v) => {
         setItens(v);
         setErro(null);
+        onPlanilha(precisaPlanilha(v));
       })
-      .catch((e) => setErro(e instanceof CampanhaApiError ? e.message : 'Não foi possível carregar os vencedores.'));
-  }, [campanha.id]);
+      .catch((e) => {
+        setErro(e instanceof CampanhaApiError ? e.message : 'Não foi possível carregar os vencedores.');
+        onPlanilha(true); // sem a lista, não esconde o único caminho das campanhas antigas (o banco filtra)
+      });
+  }, [campanha.id, onPlanilha]);
 
   useEffect(() => {
     carregar();
@@ -319,11 +328,11 @@ function VencedoresSecao({
     if (v.premio.tipo === 'objeto') {
       return v.entregueEm ? `Entregue ${formatDiaMes(v.entregueEm)}${v.entreguePor ? ` · ${v.entreguePor}` : ''}` : 'Pendente';
     }
-    if (v.semCnpj) return 'Sem CNPJ: fora da planilha';
-    return v.exportadoEm ? `Na planilha de ${formatDiaMes(v.exportadoEm)}` : 'Aguardando a planilha';
+    return situacaoDinheiro(v, campanha.dataPremio);
   }
   const temPagamento = (itens ?? []).some((v) => v.premio.tipo === 'dinheiro' && v.dataPagamento);
-  const ok = (v: Vencedor) => (v.premio.tipo === 'objeto' ? !!v.entregueEm : !v.semCnpj && !!v.exportadoEm);
+  const ok = (v: Vencedor) =>
+    v.premio.tipo === 'objeto' ? !!v.entregueEm : v.noRepasse || (!v.semCnpj && !!v.exportadoEm);
 
   return (
     <section aria-labelledby="vc" className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-4">
@@ -552,6 +561,7 @@ export default function CampanhaDetalhePage() {
   // Gerar a planilha carimba `exportado_em`; a seção de vencedores busca a própria lista e só
   // reagia ao id da campanha (achado do E2E W4). Mudar a key a remonta e recarrega.
   const [versaoVencedores, setVersaoVencedores] = useState(0);
+  const [planilhaUtil, setPlanilhaUtil] = useState(false);
   const [versaoRanking, setVersaoRanking] = useState(0);
   const hoje = hojeSP();
 
@@ -637,7 +647,8 @@ export default function CampanhaDetalhePage() {
     }
     setDesconsiderando(true);
   }
-  const temDinheiro = c.premios.some((p) => p.tipo === 'dinheiro');
+  // 0142: o dinheiro entra sozinho no repasse; a planilha só aparece se algum vencedor ainda depende dela
+  const temDinheiro = c.premios.some((p) => p.tipo === 'dinheiro') && planilhaUtil;
 
   return (
     <div className={raiz}>
@@ -739,7 +750,7 @@ export default function CampanhaDetalhePage() {
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
-          {c.situacao === 'encerrada' && <VencedoresSecao key={versaoVencedores} campanha={c} podeEntregar={podeEntregar} onMudou={carregar} />}
+          {c.situacao === 'encerrada' && <VencedoresSecao key={versaoVencedores} campanha={c} podeEntregar={podeEntregar} onMudou={carregar} onPlanilha={setPlanilhaUtil} />}
           {ativa && <RankingSecao campanha={c} versao={versaoRanking} />}
         </div>
         <RegrasTravadas

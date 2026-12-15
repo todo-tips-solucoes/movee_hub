@@ -447,7 +447,7 @@ describe('leituras', () => {
   test('vencedores: shape do contrato', async () => {
     respostas['rpc/hub_campanha_vencedores'] = [{ posicao: 1, nome: 'Ana', cnpj: null, nota: 95, premio_tipo: 'objeto', premio_descricao: 'Moto', valor_centavos: null, entregue_em: null, entregue_por_nome: null, observacao: null, exportado_em: null }];
     const r = await req('GET', '/api/v1/hub/campanhas/9/vencedores');
-    assert.deepEqual(r.body.itens[0], { posicao: 1, nome: 'Ana', nota: 95, premio: { tipo: 'objeto', descricao: 'Moto', valorCentavos: null }, entregueEm: null, entreguePor: null, observacao: null, exportadoEm: null, dataPagamento: null, semCnpj: true, turnosValidos: null, valorSomadoCentavos: null });
+    assert.deepEqual(r.body.itens[0], { posicao: 1, nome: 'Ana', nota: 95, premio: { tipo: 'objeto', descricao: 'Moto', valorCentavos: null }, entregueEm: null, entreguePor: null, observacao: null, exportadoEm: null, dataPagamento: null, semCnpj: true, noRepasse: false, pendencia: null, turnosValidos: null, valorSomadoCentavos: null });
   });
 
   test('vencedores do extrato: nota NULL na RPC -> valor somado e turnos válidos vêm do ranking', async () => {
