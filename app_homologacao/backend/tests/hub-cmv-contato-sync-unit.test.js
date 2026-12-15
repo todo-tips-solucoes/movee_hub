@@ -7,7 +7,7 @@ const CPF = '12345678909';
 const TEL = '5541999990001';
 const linha = (o = {}) => ({ conta_motorista_id: 1, nome: 'Ana Lima', telefone: TEL, cpf: CPF, contato_ref: null, ...o });
 
-function clienteFalso({ achado = null, criado = 77, erroEm = {}, ativo = true } = {}) {
+function clienteFalso({ achado = null, criado = 77, jaExistia = false, erroEm = {}, ativo = true } = {}) {
   const c = { chamadas: [], ativo: () => ativo };
   const reg = (op, v) => (a) => {
     c.chamadas.push([op, a]);
@@ -15,7 +15,7 @@ function clienteFalso({ achado = null, criado = 77, erroEm = {}, ativo = true } 
     return v;
   };
   c.buscarContato = async (n) => reg('buscar', achado)(n);
-  c.criarContato = async (a) => reg('criar', criado)(a);
+  c.criarContato = async (a) => reg('criar', { id: criado, jaExistia })(a);
   c.atualizarContato = async (a) => reg('atualizar', undefined)(a);
   c.n = (op) => c.chamadas.filter(([o]) => o === op).length;
   return c;
@@ -53,6 +53,16 @@ test('contato nao achado -> cria e devolve o id', async () => {
   assert.equal(r.contatoRef, '77');
   assert.equal(cliente.n('criar'), 1);
   assert.equal(cliente.n('atualizar'), 0);
+});
+
+test('criar responde "ja existe" -> atualiza o existente com Nome — CPF (1 criar, 1 atualizar)', async () => {
+  const cliente = clienteFalso({ criado: 88, jaExistia: true });
+  const r = await sincronizarConta(linha(), { cliente });
+  assert.deepEqual(r, { situacao: 'sincronizado', contatoRef: '88', cpfPendente: false });
+  assert.equal(cliente.n('criar'), 1);
+  const at = cliente.chamadas.filter(([o]) => o === 'atualizar');
+  assert.equal(at.length, 1);
+  assert.deepEqual([at[0][1].id, at[0][1].nome], [88, 'Ana Lima — CPF 123.456.789-09']);
 });
 
 test('contato_ref conhecido -> nem busca, so atualiza', async () => {

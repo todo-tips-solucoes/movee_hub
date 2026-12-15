@@ -254,30 +254,26 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       await chamar('atualizarConexao', 'POST', '/api/whatsapp/update', { queueIds: setorIds, greetingMessage: saudacao });
     },
 
-    // Procura nas duas grafias BR (com e sem o 9 após o DDD): o CMV guarda o número como o WhatsApp o conhece,
-    // e a busca dele é exata — sem isso, contato existente em outra grafia vira criação (que volta sem id).
     async buscarContato(numero) {
-      const formas = variantesTelefoneBR(numero);
-      for (const n of formas.length ? formas : [numero]) {
-        let corpo;
-        try {
-          corpo = await buscarContatoHttp(n); // eslint-disable-line no-await-in-loop
-        } catch (e) {
-          return falhar('buscarContato', e instanceof CmvErro ? e : new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
-        }
-        const id = corpo === null ? null : extrairId(corpo);
-        if (id !== null) return id;
+      let corpo;
+      try {
+        corpo = await buscarContatoHttp(numero);
+      } catch (e) {
+        return falhar('buscarContato', e instanceof CmvErro ? e : new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
       }
-      return null;
+      return corpo === null ? null : extrairId(corpo);
     },
 
     async criarContato({ nome, numero, cpf }) {
       const corpo = await chamar('criarContato', 'POST', '/api/contacts', comCpf({ name: nome, number: numero }, cpf), {
         lerCorpo: true,
       });
+      // Contato que o CMV já conhece (casado por lid/altnumber, que a busca por número exato não acha):
+      // `{ alreadyExists: true, existingContact: { id, ... } }` — nada foi criado; quem chama atualiza o existente.
+      if (corpo?.alreadyExists === true) return { id: idValido(corpo.existingContact?.id), jaExistia: true };
       const id = extrairId(corpo);
       if (id === null) log.warn(`[cmv] criarContato sem id: ${formatoDaResposta(corpo)}`);
-      return id;
+      return { id, jaExistia: false };
     },
 
     async atualizarContato({ id, nome, numero, cpf }) {

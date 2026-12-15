@@ -41,9 +41,12 @@ async function sincronizarConta(linha, { cliente }) {
     if (id !== null) {
       await cliente.atualizarContato({ id, nome, numero: linha.telefone, cpf });
     } else {
-      id = await cliente.criarContato({ nome, numero: linha.telefone, cpf });
+      const criado = await cliente.criarContato({ nome, numero: linha.telefone, cpf });
+      id = criado.id;
       // R5: criou mas a resposta não trouxe id — NÃO repete o POST (duplicaria o contato)
       if (id === null) return { situacao: 'falha', erroCodigo: 'CONTATO_SEM_ID' };
+      // o CMV já tinha o contato (não criou): aplica o nome "Nome — CPF" no existente
+      if (criado.jaExistia) await cliente.atualizarContato({ id, nome, numero: linha.telefone, cpf });
     }
     return { situacao: 'sincronizado', contatoRef: String(id), cpfPendente };
   } catch (e) {
