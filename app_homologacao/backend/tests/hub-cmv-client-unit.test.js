@@ -74,34 +74,22 @@ test('atualizarConexao envia só queueIds e greetingMessage', async () => {
   assert.equal(visto.o.headers.Authorization, 'Bearer TOKEN-FALSO');
 });
 
-test('buscarContato: tenta as duas grafias BR (com e sem o 9) e para na primeira que acha', async () => {
-  // a 1ª grafia (13 dígitos) não existe; a 2ª (sem o 9) existe no CMV
-  const vistos = [];
-  const seq = (url, opts, cb) => {
-    const req = new EventEmitter();
-    req.setTimeout = () => {}; req.destroy = () => {};
-    req.end = (payload) => {
-      const n = JSON.parse(payload).number; vistos.push(n);
-      const res = new EventEmitter(); res.statusCode = n === '554199999999' ? 200 : 404;
-      cb(res); res.emit('data', Buffer.from(JSON.stringify(res.statusCode === 200 ? { id: 44 } : {}))); res.emit('end');
-    };
-    return req;
-  };
-  assert.equal(await cliente({ httpsRequest: seq }).c.buscarContato('5541999999999'), 44);
-  assert.deepEqual(vistos, ['5541999999999', '554199999999']);
-  vistos.length = 0;
-  assert.equal(await cliente({ httpsRequest: seq }).c.buscarContato('554199999999'), 44);
-  assert.deepEqual(vistos, ['554199999999'], 'achou na 1ª: não busca a outra');
-  const nenhum = httpsFalso(404, {});
-  assert.equal(await cliente({ httpsRequest: nenhum }).c.buscarContato('5541988887777'), null);
-  assert.equal(nenhum.chamadas.length, 2);
+test('criarContato: contato que o CMV já conhece (alreadyExists) devolve o id existente e jaExistia, sem log', async () => {
+  const log = espiaoLog();
+  const corpo = { alreadyExists: true, existingContact: { id: 321, name: 'Fulano', number: '5541988887777', lid: 'x' } };
+  const { c } = cliente({ log, fetchImpl: async () => resp(200, corpo) });
+  assert.deepEqual(await c.criarContato({ nome: 'Fulano', numero: '5541988887777', cpf: null }), { id: 321, jaExistia: true });
+  assert.deepEqual(log.linhas, []);
+  // já existe mas sem id utilizável: id null (o worker vira CONTATO_SEM_ID, sem repetir o POST)
+  const sem = cliente({ fetchImpl: async () => resp(200, { alreadyExists: true, existingContact: { id: '../x' } }) }).c;
+  assert.deepEqual(await sem.criarContato({ nome: 'F', numero: '5541988887777', cpf: null }), { id: null, jaExistia: true });
 });
 
 test('criarContato sem id na resposta: loga só a ESTRUTURA (campos e ERR_), nunca valores', async () => {
   const log = espiaoLog();
   const corpo = { message: 'Fulano 5541988887777', contato: { nome: 'Fulano', numero: '5541988887777' }, error: 'ERR_DUPLICATED' };
   const { c } = cliente({ log, fetchImpl: async () => resp(200, corpo) });
-  assert.equal(await c.criarContato({ nome: 'Fulano', numero: '5541988887777', cpf: null }), null);
+  assert.deepEqual(await c.criarContato({ nome: 'Fulano', numero: '5541988887777', cpf: null }), { id: null, jaExistia: false });
   assert.deepEqual(log.linhas, ['[cmv] criarContato sem id: campos=message,contato,error contato.campos=nome,numero cmv=ERR_DUPLICATED']);
   for (const [r, esperado] of [[null, 'tipo=null'], [[1, 2], 'tipo=array tam=2'], ['ok', 'tipo=string'], [{}, 'campos=-']]) {
     const l = espiaoLog();
@@ -113,7 +101,7 @@ test('criarContato sem id na resposta: loga só a ESTRUTURA (campos e ERR_), nun
 test('criarContato sem CPF omite cpfcnpj; com CPF formata', async () => {
   const corpos = [];
   const { c } = cliente({ fetchImpl: async (u, o) => { corpos.push(JSON.parse(o.body)); return resp(200, { id: 9 }); } });
-  assert.equal(await c.criarContato({ nome: 'A', numero: '5541999999999', cpf: null }), 9);
+  assert.deepEqual(await c.criarContato({ nome: 'A', numero: '5541999999999', cpf: null }), { id: 9, jaExistia: false });
   await c.criarContato({ nome: 'A', numero: '5541999999999', cpf: '12345678900' });
   assert.equal('cpfcnpj' in corpos[0], false);
   assert.equal(corpos[1].cpfcnpj, '123.456.789-00');
