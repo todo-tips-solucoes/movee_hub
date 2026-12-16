@@ -267,6 +267,41 @@ test('abrirConversaCanal sem telefone e conexão que exige telefone: CMV_TELEFON
   assert.equal(n, 3, 'passados 10 min, tenta de novo (a conexão pode ter passado a aceitar)');
 });
 
+test('abrirConversaCanal: celular que o CMV recusa como inválido → entra sem telefone (1 retentativa); outras recusas não', async () => {
+  const corpos = [];
+  const fetchImpl = (respostas) => async (_u, init) => { corpos.push(JSON.parse(init.body)); return respostas.shift(); };
+  const invalido = () => resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_INVALID_PHONE' });
+  const ok = () => resp(200, { success: true, c: 8, h: H32 });
+  const a = cliente({ env: ENV2, fetchImpl: fetchImpl([invalido(), ok()]) }).c;
+  assert.deepEqual(await a.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), { c: '8', h: H32 });
+  assert.deepEqual(corpos.map((b) => [b.telefone, b.semTelefone]), [['41999990001', false], ['', true]]);
+  // conexão que não aceita sem telefone: a 2ª recusa sobe (o app mostra a mensagem de cadastro)
+  corpos.length = 0;
+  const b = cliente({ env: ENV2, fetchImpl: fetchImpl([invalido(), resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' })]) }).c;
+  await assert.rejects(b.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), (e) => e.codigo === 'CMV_TELEFONE_OBRIGATORIO');
+  assert.equal(corpos.length, 2);
+  // outra recusa (ex.: nome) não retenta
+  corpos.length = 0;
+  const d = cliente({ env: ENV2, fetchImpl: fetchImpl([resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_NAME_REQUIRED' })]) }).c;
+  await assert.rejects(d.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), (e) => e.codigo === 'CMV_RECUSOU');
+  assert.equal(corpos.length, 1);
+});
+
+test('abrirConversaCanal: a recusa da retentativa arma o bloqueio de 10 min (celular inválido passa a gastar 1 entrada)', async () => {
+  const corpos = [];
+  const { c } = cliente({ env: ENV2, fetchImpl: async (_u, init) => {
+    const b = JSON.parse(init.body); corpos.push(b.semTelefone);
+    return resp(400, { error: b.semTelefone ? 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' : 'ERR_EXTERNAL_CHAT_ENTRY_INVALID_PHONE' });
+  } });
+  const obrig = (e) => e.codigo === 'CMV_TELEFONE_OBRIGATORIO';
+  await assert.rejects(c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), obrig);
+  assert.deepEqual(corpos, [false, true]);
+  await assert.rejects(c.abrirConversaCanal({ telefone: null, nome: 'X' }), obrig);
+  assert.deepEqual(corpos, [false, true], 'conta sem telefone não chama o CMV durante o bloqueio');
+  await assert.rejects(c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), obrig);
+  assert.deepEqual(corpos, [false, true, false], 'celular inválido com bloqueio: 1 chamada, sem retentativa');
+});
+
 test('abrirConversaCanal: sem CMV_CHAT_ENTRADA (ou não-UUID) → erro claro e zero chamadas', async () => {
   for (const env of [ENV, { ...ENV, CMV_CHAT_ENTRADA: '../x' }]) {
     let n = 0;
