@@ -80,6 +80,7 @@ const POR_CODIGO: Record<string, string> = {
   'campanhas.gerir': 'Criar, lançar e cancelar campanhas',
   // chat-motorista (migration 0136).
   'chat_app.configurar': 'Escolher setores e saudação do chat do app',
+  'chat_app.chamar_motorista': 'Abrir conversa com o motorista pelo chat do app',
   'campanhas.entregar': 'Registrar entrega de prêmios e baixar a planilha de dinheiro',
   'motoristas.enriquecimento.consultar': 'Ler a fila de enriquecimento (robô)',
   'motoristas.enriquecimento.atualizar': 'Gravar resultado do enriquecimento (robô)',

@@ -712,3 +712,34 @@ describe('e-mail do motorista (cadastro do hub)', () => {
     expect(screen.getByText(/Vincule uma conta de acesso/i)).toBeInTheDocument();
   });
 });
+
+// Chamar motorista (PLANO-CHAMAR-MOTORISTA F3) — o gate de permissão vive na ficha; o resto do fluxo
+// está em components/hub/chamar-motorista-dialog.test.tsx.
+describe('Chamar motorista na ficha', () => {
+  beforeEach(() => {
+    mockObterMotorista.mockReset();
+    mockObterSugestoes.mockReset().mockResolvedValue({ items: [], entidadeElegivel: true });
+  });
+
+  it('sem chat_app.chamar_motorista o botão não existe', async () => {
+    withPermissoes(['motoristas.consultar', 'motoristas.editar']);
+    mockObterMotorista.mockResolvedValueOnce(DETALHE_COM_VINCULO);
+    render(<MotoristaDetalhePage />);
+    await screen.findByText('Conta de acesso vinculada');
+    expect(screen.queryByRole('button', { name: 'Chamar motorista' })).toBeNull();
+  });
+
+  it('com a permissão: habilitado com conta vinculada, desabilitado com title sem conta', async () => {
+    withPermissoes(['motoristas.consultar', 'chat_app.chamar_motorista']);
+    mockObterMotorista.mockResolvedValueOnce(DETALHE_COM_VINCULO);
+    const { unmount } = render(<MotoristaDetalhePage />);
+    expect(await screen.findByRole('button', { name: 'Chamar motorista' })).toBeEnabled();
+    unmount();
+
+    mockObterMotorista.mockResolvedValueOnce(DETALHE_SEM_VINCULO);
+    render(<MotoristaDetalhePage />);
+    const b = await screen.findByRole('button', { name: 'Chamar motorista' });
+    expect(b).toBeDisabled();
+    expect(b).toHaveAttribute('title', 'Vincule uma conta de acesso antes de chamar o motorista.');
+  });
+});

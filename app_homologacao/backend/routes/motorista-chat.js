@@ -15,10 +15,9 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { hubPostgrestRequest } = require('../lib/hub-postgrest');
-const { clienteCmv, CmvErro, montarNomeContato } = require('../lib/cmv-client');
+const { clienteCmv, CmvErro } = require('../lib/cmv-client');
 const { leitorSetores } = require('../lib/cmv-setores');
-
-const TENTATIVAS_OCUPADA = 8; // 8 x 1 s: cobre uma abertura concorrente (3 chamadas ao CMV)
+const { abrirConversa, tokenDoErro, ErroAbertura } = require('../lib/chat-conversa-abrir');
 
 const rpcPadrao = (nome, corpo, req) =>
   hubPostgrestRequest(`rpc/${nome}`, 'POST', corpo, { motoristaCnpj: req.motorista.cnpjPrestador });
@@ -34,15 +33,6 @@ const limitePor = (max) => rateLimit({
 });
 
 const TOKENS = { CHAT_INDISPONIVEL: 403, SETOR_NAO_PERMITIDO: 400, RESERVA_PERDIDA: 409 };
-/** Token de negócio levantado pela RPC (`message` do PostgREST) ou null (infra). */
-function tokenDoErro(e) {
-  try {
-    const m = String(JSON.parse(String((e && e.body) || '')).message || '');
-    return Object.prototype.hasOwnProperty.call(TOKENS, m) ? m : null;
-  } catch {
-    return null;
-  }
-}
 
 function criarRouterMotoristaChat({
   rpc = rpcPadrao, cliente = clienteCmv(), setores = leitorSetores(cliente), dormir = dormirPadrao,
@@ -51,15 +41,14 @@ function criarRouterMotoristaChat({
   const router = express.Router();
 
   function responderErro(res, rotulo, e) {
+    if (e instanceof ErroAbertura) return res.status(409).json({ erro: e.codigo }); // CONVERSA_EM_ABERTURA (o app não tem teto)
     if (e instanceof CmvErro && e.status === 429) { // limitador do CMV (5 entradas/janela/IP): nada gravado, reserva já liberada
       res.set('Retry-After', String(e.retryAfter || 30));
       return res.status(429).json({ erro: 'CMV_OCUPADO' });
     }
-    // conta sem celular e a conexão não aceita entrar sem telefone: é cadastro, não queda (o app explica)
-    if (e instanceof CmvErro && e.codigo === 'CMV_TELEFONE_OBRIGATORIO') return res.status(422).json({ erro: e.codigo });
     if (e instanceof CmvErro) return res.status(502).json({ erro: e.codigo }); // código fixo; a mensagem do CMV nunca é guardada
     const t = tokenDoErro(e);
-    if (t) return res.status(TOKENS[t]).json({ erro: t });
+    if (t && TOKENS[t]) return res.status(TOKENS[t]).json({ erro: t });
     console.error(`[motorista-chat] erro em ${rotulo}: ${e && e.name}`);
     return res.status(502).json({ erro: 'INDISPONIVEL' });
   }
@@ -83,47 +72,19 @@ function criarRouterMotoristaChat({
   router.post('/chat/conversa', limiteEscrita, async (req, res) => {
     const setorId = req.body && req.body.setorId;
     if (!Number.isSafeInteger(setorId) || setorId <= 0) return res.status(400).json({ erro: 'VALIDACAO' });
-    const abrir = () => rpc('hub_chat_conversa_abrir', { p_setor_id: setorId }, req);
-    const devolver = (r) => res.json({ url: cliente.urlCanal(r.c, r.h) });
+    const chamar = (nome, args = {}) => rpc(nome, { p_setor_id: setorId, ...args }, req);
+    const porta = {
+      abrir: () => chamar('hub_chat_conversa_abrir'),
+      registrar: ({ c, h }) => chamar('hub_chat_conversa_registrar', { p_c: c, p_h: h, p_ticket_id: null }),
+      fixado: (ticketId) => chamar('hub_chat_conversa_fixado', { p_ticket_id: ticketId }),
+      liberar: () => chamar('hub_chat_conversa_liberar'),
+      marcar: (acao) => chamar('hub_chat_conversa_marcar', { p_acao: acao }),
+      descartar: (h) => chamar('hub_chat_conversa_descartar', { p_h: h }),
+    };
     try {
       if (!cliente.ativo()) return res.status(503).json({ erro: 'CMV_DESLIGADO' });
-
-      let r = await abrir();
-      for (let i = 0; r.estado === 'ocupada' && i < TENTATIVAS_OCUPADA; i += 1) {
-        await dormir(1000);
-        r = await abrir();
-      }
-      if (r.estado === 'ocupada') return res.status(409).json({ erro: 'CONVERSA_EM_ABERTURA' });
-      // Fixar o setor no ticket (ler ticket + fixar + gravar) é idempotente e retentável: a conversa só é marcada
-      // fixada depois; enquanto 'fixar' vier true, o próximo abrir repete. O canal já registrado nunca é descartado.
-      const concluir = async (conv) => {
-        if (conv.fixar !== false) {
-          const ticketId = (await cliente.lerConfigCanal(conv.c, conv.h))?.ticketId;
-          if (!ticketId) throw new CmvErro('negocio', 'CANAL_SEM_TICKET', 0);
-          await cliente.fixarSetorTicket(ticketId, setorId);
-          await rpc('hub_chat_conversa_fixado', { p_setor_id: setorId, p_ticket_id: ticketId }, req);
-        }
-        return devolver(conv);
-      };
-      if (r.estado === 'pronta') return await concluir(r);
-
-      // 'reservada': só esta requisição abre a conversa no CMV (reserva + advisory lock no banco)
-      let canal;
-      try {
-        canal = await cliente.abrirConversaCanal({ telefone: r.telefone, nome: montarNomeContato(r.nome, r.cpf).nome });
-      } catch (e) {
-        await rpc('hub_chat_conversa_liberar', { p_setor_id: setorId }, req).catch(() => {}); // a próxima tentativa não espera a reserva
-        throw e;
-      }
-      try { // canal válido gravado JÁ (sem ticket): falha adiante não cria outro ticket na próxima tentativa
-        await rpc('hub_chat_conversa_registrar', { p_setor_id: setorId, p_c: canal.c, p_h: canal.h, p_ticket_id: null }, req);
-      } catch (e) {
-        if (tokenDoErro(e) !== 'RESERVA_PERDIDA') throw e;
-        const venceu = await abrir(); // reserva expirou e outra requisição registrou: entrega a conversa dela
-        if (venceu.estado !== 'pronta') throw e;
-        return await concluir(venceu);
-      }
-      return await concluir({ ...canal, fixar: true });
+      const conv = await abrirConversa({ porta, cliente, setorId, dormir });
+      return res.json({ url: cliente.urlCanal(conv.c, conv.h) }); // o h só sai aqui, ao dono da conversa
     } catch (e) {
       return responderErro(res, 'POST /chat/conversa', e);
     }

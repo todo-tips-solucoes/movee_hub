@@ -6,6 +6,11 @@
  *
  * Ordem do PUT: CMV primeiro; só com 2xx grava no banco e audita. A resposta de erro nunca leva a
  * mensagem do CMV (CmvErro já não a guarda).
+ *
+ * "Chamar motorista" (docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md, F2/R3): GET /setores-chamar e POST /chamar,
+ * permissão chat_app.chamar_motorista. Abre (ou reaproveita) a conversa conta×setor pela MESMA rotina do app
+ * (lib/chat-conversa-abrir), encerra a entrada (R2) e devolve só o ticketId. Resposta, log e auditoria NUNCA levam
+ * h, URL do canal, nome, telefone ou CPF.
  */
 
 'use strict';
@@ -18,8 +23,10 @@ const { registrarAuditoria } = require('../lib/hub-auditoria');
 const { criarRota } = require('../lib/hub-rota');
 const { clienteCmv, CmvErro } = require('../lib/cmv-client');
 const { leitorSetores } = require('../lib/cmv-setores');
+const { abrirConversa, criarTetoEntradas, tokenDoErro, ErroAbertura } = require('../lib/chat-conversa-abrir');
 
 const PERMISSAO = 'chat_app.configurar';
+const PERMISSAO_CHAMAR = 'chat_app.chamar_motorista';
 const CAMPOS_SAUDE = [
   'pendentes', 'comErro', 'semTelefone', 'cpfPendente', 'sincronizados',
   'pedidoMaisAntigoEm', 'webhookUltimoEm', 'pushSemVinculo', 'pushAmbiguo',
@@ -28,9 +35,9 @@ const CAMPOS_SAUDE = [
 const rpcPadrao = (nome, args, claims) => hubPostgrestRequest(`rpc/${nome}`, 'POST', args, claims);
 
 // Escrita: por USUÁRIO (vários operadores atrás do mesmo NAT).
-const limitePadrao = rateLimit({
+const limitePorUsuario = (max) => rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  max,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => {
@@ -39,6 +46,24 @@ const limitePadrao = rateLimit({
   },
   handler: (_req, res) => { res.status(429).json({ erro: 'LIMITE_EXCEDIDO' }); },
 });
+const limitePadrao = limitePorUsuario(30);
+const limiteChamarPadrao = limitePorUsuario(20);
+// Teto do HUB: 2 entradas novas/min no CMV, sobrando ≥3 das 5/min/IP para os motoristas (o backend sai de um IP só).
+// ponytail: memória do processo, 1 réplica (ver criarTetoEntradas).
+const tetoHubPadrao = criarTetoEntradas(2, 60 * 1000);
+const dormirPadrao = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+const ERROS_RPC_CHAMAR = { PERMISSAO_NEGADA: 403, CHAT_INDISPONIVEL: 422, SETOR_NAO_PERMITIDO: 422 };
+/** Erro do "Chamar motorista" → [status, código, retryAfter?]. O 429 do CMV é testado ANTES do tipo (vem 'indisponivel'). */
+function classificarErroChamar(e) {
+  if (e instanceof ErroAbertura) return e.codigo === 'HUB_SEM_VAGA' ? [429, e.codigo, e.retryAfter] : [409, e.codigo, e.retryAfter];
+  if (e instanceof CmvErro && e.status === 429) return [429, 'CMV_OCUPADO', e.retryAfter || 30];
+  if (e instanceof CmvErro) return e.tipo === 'negocio' ? [502, 'CMV_RECUSOU'] : [503, 'CMV_INDISPONIVEL'];
+  const t = tokenDoErro(e);
+  if (t === 'RESERVA_PERDIDA') return [409, 'CONVERSA_EM_ABERTURA', 5];
+  if (t && ERROS_RPC_CHAMAR[t]) return [ERROS_RPC_CHAMAR[t], t];
+  return null; // infra: o handler da rota responde 500 sem detalhe
+}
 
 function validarCorpo(corpo) {
   const { setorIds, saudacao } = corpo || {};
@@ -52,6 +77,7 @@ function validarCorpo(corpo) {
 
 function criarRouterChatApp({
   cliente = clienteCmv(), setores: leitor = leitorSetores(cliente), rpc = rpcPadrao, auditar = registrarAuditoria, limiteEscrita = limitePadrao, mesmoGrupoQue = null,
+  limiteChamar = limiteChamarPadrao, podeEntrar = tetoHubPadrao, dormir = dormirPadrao, log = console,
 } = {}) {
   const router = express.Router();
   const { rota } = criarRota({ modulo: 'chat_app', limiteEscrita, exigirGrupoMovee: true, mesmoGrupoQue });
@@ -132,7 +158,75 @@ function criarRouterChatApp({
     return res.json(await montarResposta(ctx));
   }, { escrita: true }));
 
+  // ---------------- Chamar motorista ----------------
+
+  /** Setores configurados no app ∩ atuais no CMV (nome sempre o atual). */
+  async function setoresChamar(ctx) {
+    const cfg = await rpc('hub_chat_equipe_setores', {}, ctx.claims);
+    const nomes = new Map((await leitor.listar()).map((s) => [s.id, s.nome]));
+    const ids = Array.isArray(cfg?.setorIds) ? cfg.setorIds : [];
+    return ids.filter((id) => nomes.has(id)).map((id) => ({ id, nome: nomes.get(id) }));
+  }
+
+  function responderChamar(res, e) {
+    const c = classificarErroChamar(e);
+    if (!c) throw e;
+    if (c[2]) res.set('Retry-After', String(c[2]));
+    return res.status(c[0]).json({ erro: c[1] });
+  }
+
+  router.get('/setores-chamar', ...rota('chat-app.setores-chamar', PERMISSAO_CHAMAR, async (ctx, _req, res) => {
+    if (!cliente.ativo()) return desligado(res);
+    try {
+      return res.json({ setores: await setoresChamar(ctx) });
+    } catch (e) {
+      return responderChamar(res, e);
+    }
+  }));
+
+  router.post('/chamar', ...rota('chat-app.chamar', PERMISSAO_CHAMAR, async (ctx, req, res) => {
+    const { contaMotoristaId: conta, setorId } = req.body || {};
+    if (!Number.isSafeInteger(conta) || conta <= 0 || !Number.isSafeInteger(setorId) || setorId <= 0) {
+      return res.status(400).json({ erro: 'VALIDACAO' });
+    }
+    if (!cliente.ativo()) return desligado(res);
+
+    const auditarResultado = (resultado) => auditar({
+      idEmpresa: ctx.entidadeAtiva,
+      usuarioId: ctx.payload.sub,
+      acao: 'chat_app.chamar_motorista',
+      recurso: 'ContaMotorista',
+      recursoId: conta,
+      detalhes: { setorId, resultado }, // só ids e código: nunca h/URL/nome/telefone/CPF
+      claims: ctx.claims,
+    });
+    // a identidade da conversa é p_conta + a permissão do usuário (claims do hub); nunca a claim motoristaCnpj
+    const chamar = (nome, args = {}) => rpc(nome, { p_conta: conta, p_setor_id: setorId, ...args }, ctx.claims);
+    const porta = {
+      abrir: () => chamar('hub_chat_equipe_conversa_abrir'),
+      registrar: ({ c, h }) => chamar('hub_chat_equipe_conversa_registrar', { p_c: c, p_h: h, p_ticket_id: null }),
+      fixado: (ticketId) => chamar('hub_chat_equipe_conversa_fixado', { p_ticket_id: ticketId }),
+      liberar: () => chamar('hub_chat_equipe_conversa_liberar'),
+      marcar: (acao) => chamar('hub_chat_equipe_conversa_marcar', { p_acao: acao }),
+      descartar: (h) => chamar('hub_chat_equipe_conversa_descartar', { p_h: h }),
+    };
+    try {
+      // setor apagado no CMV (ainda na config) recusa antes de gastar uma entrada
+      if (!(await setoresChamar(ctx)).some((s) => s.id === setorId)) {
+        await auditarResultado('SETOR_NAO_PERMITIDO');
+        return res.status(422).json({ erro: 'SETOR_NAO_PERMITIDO' });
+      }
+      const conv = await abrirConversa({ porta, cliente, setorId, dormir, podeEntrar, log });
+      await auditarResultado(conv.reutilizada ? 'reutilizada' : 'aberta');
+      return res.json({ ticketId: conv.ticketId, reutilizada: conv.reutilizada });
+    } catch (e) {
+      const c = classificarErroChamar(e);
+      if (c) await auditarResultado(c[1]);
+      return responderChamar(res, e); // sem classificação: rota → 500 ERRO_SERVIDOR
+    }
+  }, { extras: [limiteChamar] }));
+
   return router;
 }
 
-module.exports = { criarRouterChatApp, validarCorpo, router: criarRouterChatApp() };
+module.exports = { criarRouterChatApp, validarCorpo, classificarErroChamar, router: criarRouterChatApp() };

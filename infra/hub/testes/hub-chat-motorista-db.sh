@@ -19,7 +19,11 @@
 #   CHAT_NEG=elegivel      -> elegibilidade sem o grupo Movee
 #   CHAT_NEG=setor_retirado -> abrir exige o setor na config MESMO com conversa ja existente (regressao do item 3)
 #   CHAT_NEG=fixado        -> _fixado nao grava setor_fixado (a fixacao pendente nunca fecha: re-fixa para sempre)
-#   CHAT_NEG=lock          -> abrir sem o advisory lock (janela de 0,5 s): 2 abas abrem 2 conversas
+#   CHAT_NEG=lock          -> abrir sem o advisory lock (pausa de 3 s entre o SELECT e o INSERT): 2 abas abrem 2 conversas
+#   (0143: os alvos acima passaram para o miolo interno hub_chat_*_conta / hub_chat_conta_elegivel)
+#   CHAT_NEG=equipe_perm   -> RPCs da equipe sem conferir chat_app.chamar_motorista (leitura/sem papel passariam)
+#   CHAT_NEG=equipe_zera   -> abrir da equipe ZERA as nao lidas do motorista
+#   CHAT_NEG=equipe_lock   -> abrir (miolo comum) sem o advisory lock: equipe x motorista abrem 2 conversas
 # CHAT_REUSE=<projeto compose ja no ar e migrado> reaproveita o stack (so para desenvolver o driver).
 # Uso: infra/hub/testes/hub-chat-motorista-db.sh
 # =============================================================================
@@ -48,6 +52,10 @@ if [ -z "${CHAT_REUSE:-}" ]; then
     || { echo "FAIL: migrate"; tail -30 "$TMP/migrate.log"; exit 1; }
   grep -q "0136_chat_motorista.sql" "$TMP/migrate.log" || { echo "FAIL: 0136 nao aplicada"; exit 1; }
   grep -q "0138_chat_motorista_conversa_por_setor.sql" "$TMP/migrate.log" || { echo "FAIL: 0138 nao aplicada"; exit 1; }
+  grep -q "0143_chat_chamar_motorista.sql" "$TMP/migrate.log" || { echo "FAIL: 0143 nao aplicada"; exit 1; }
+  # migrate 2x: a segunda rodada nao reaplica nada nem falha
+  "$HUB_DIR/scripts/migrate.sh" -f "$COMPOSE" -p "$PROJECT" -e "$ENV_FILE" >"$TMP/migrate2.log" 2>&1 \
+    || { echo "FAIL: migrate (2a vez)"; tail -30 "$TMP/migrate2.log"; exit 1; }
 fi
 
 psql_t() { dc exec -T db psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" "$@"; }
@@ -133,7 +141,9 @@ A=91000000000001; B=91000000000002; C=91000000000003; D=91000000000004; E=910000
 # a serie e reaplicada EM ORDEM (a 0138 troca a assinatura do webhook e o CHECK do link recriados pela 0136)
 psql_t -q -f - < "$HUB_DIR/migrations/0136_chat_motorista.sql" >"$TMP/reapply.log" 2>&1
 psql_t -q -f - < "$HUB_DIR/migrations/0138_chat_motorista_conversa_por_setor.sql" >>"$TMP/reapply.log" 2>&1
-check "idempotencia: 0136 e 0138 aplicadas de novo, em ordem, sem erro" "$(grep -c 'ERROR' "$TMP/reapply.log")" "0"
+psql_t -q -f - < "$HUB_DIR/migrations/0143_chat_chamar_motorista.sql" >>"$TMP/reapply.log" 2>&1
+check "idempotencia: 0136, 0138 e 0143 aplicadas de novo, em ordem, sem erro" "$(grep -c 'ERROR' "$TMP/reapply.log")" "0"
+check "idempotencia: SchemaMigration tem 1 linha da 0143" "$(own "SELECT count(*) FROM \"SchemaMigration\" WHERE nome LIKE '0143%'")" "1"
 check "idempotencia: SchemaMigration tem 1 linha da 0138" "$(own "SELECT count(*) FROM \"SchemaMigration\" WHERE nome LIKE '0138%'")" "1"
 check "0138: so UMA assinatura de hub_cmv_webhook_registrar (a de 3 argumentos saiu)" "$(own "SELECT count(*) FROM pg_proc WHERE proname='hub_cmv_webhook_registrar'")" "1"
 check "idempotencia: SchemaMigration tem 1 linha da 0136" "$(own "SELECT count(*) FROM \"SchemaMigration\" WHERE nome LIKE '0136%'")" "1"
@@ -145,11 +155,14 @@ case "${CHAT_NEG:-}" in
   claim_webhook) neg 'hub_cmv_webhook_registrar(text,text[],boolean,bigint,jsonb)' '/G-WEBHOOK-CLAIM/s/IF NOT hub_jwt_cmv_webhook()/IF false/' 'IF NOT hub_jwt_cmv_webhook';;
   idemp)         neg 'hub_cmv_webhook_registrar(text,text[],boolean,bigint,jsonb)' '/G-IDEMP-WEBHOOK/s/ON CONFLICT DO NOTHING/ON CONFLICT (evento_id) DO UPDATE SET recebido_em = now()/' 'ON CONFLICT DO NOTHING; -- guarda:G-IDEMP';;
   grupo)         neg 'hub_cmv_contato_reivindicar(uuid,integer)' '/G-GRUPO/s/IF NOT hub_cnpj_do_grupo_movee(r.cnpj_prestador)/IF false/' 'IF NOT hub_cnpj_do_grupo_movee';;
-  setor)         neg 'hub_chat_conversa_abrir(integer)' 's/NOT EXISTS (SELECT 1 FROM "ChatAppConfig" c WHERE c.id = 1 AND p_setor_id = ANY (c.setor_ids))/false/' 'p_setor_id = ANY';;
-  setor_retirado) neg 'hub_chat_conversa_abrir(integer)' 's/p_setor_id <= 0 THEN/p_setor_id <= 0 OR NOT EXISTS (SELECT 1 FROM "ChatAppConfig" c WHERE c.id = 1 AND p_setor_id = ANY (c.setor_ids)) THEN/' 'p_setor_id <= 0 THEN';;
-  fixado)        neg 'hub_chat_conversa_fixado(integer,bigint)' 's/setor_fixado = true/setor_fixado = false/' 'setor_fixado = true';;
-  elegivel)      neg 'hub_chat_motorista_conta_elegivel()' 's/AND hub_cnpj_do_grupo_movee(cm.cnpj_prestador)/AND true/' 'hub_cnpj_do_grupo_movee';;
-  lock)          neg 'hub_chat_conversa_abrir(integer)' 's/^\( *\)PERFORM pg_advisory_xact_lock.*/\1PERFORM pg_sleep(0.5);/' 'pg_advisory_xact_lock';;
+  setor)         neg 'hub_chat_conversa_abrir_conta(integer,integer,boolean)' 's/NOT EXISTS (SELECT 1 FROM "ChatAppConfig" c WHERE c.id = 1 AND p_setor_id = ANY (c.setor_ids))/false/' 'p_setor_id = ANY';;
+  setor_retirado) neg 'hub_chat_conversa_abrir_conta(integer,integer,boolean)' 's/p_setor_id <= 0 THEN/p_setor_id <= 0 OR NOT EXISTS (SELECT 1 FROM "ChatAppConfig" c WHERE c.id = 1 AND p_setor_id = ANY (c.setor_ids)) THEN/' 'p_setor_id <= 0 THEN';;
+  fixado)        neg 'hub_chat_conversa_fixado_conta(integer,integer,bigint)' 's/setor_fixado = true/setor_fixado = false/' 'setor_fixado = true';;
+  elegivel)      neg 'hub_chat_conta_elegivel(integer)' 's/AND hub_cnpj_do_grupo_movee(cm.cnpj_prestador)/AND true/' 'hub_cnpj_do_grupo_movee';;
+  # sem a trava E com a janela DEPOIS do SELECT (antes dele as sessoes so se enfileiram e o controle fica oco)
+  lock|equipe_lock) neg 'hub_chat_conversa_abrir_conta(integer,integer,boolean)' 's/^\( *\)PERFORM pg_advisory_xact_lock.*/\1NULL;/;/SELECT \* INTO r FROM "ChatMotoristaConversa"/a\    PERFORM pg_sleep(3);' 'pg_advisory_xact_lock';;
+  equipe_perm)   neg 'hub_chat_equipe_conta(integer)' "/G-EQUIPE-PERM/s/IF NOT hub_adiantamento_tem_permissao('chat_app.chamar_motorista')/IF false/" 'chat_app.chamar_motorista';;
+  equipe_zera)   neg 'hub_chat_equipe_conversa_abrir(integer,integer)' 's/p_setor_id, false)/p_setor_id, true)/' 'p_setor_id, false';;
 esac
 
 # ============================ 2.4.3 fila ============================
@@ -311,7 +324,7 @@ check "setores: A elegivel recebe os setores configurados e nenhuma nao lida" "$
 check "abrir: setor fora da config -> SETOR_NAO_PERMITIDO (e nada gravado)" "$(tok "$(mot 'SELECT hub_chat_conversa_abrir(77);')")|$(own 'SELECT count(*) FROM "ChatMotoristaConversa"')" "SETOR_NAO_PERMITIDO|0"
 check "abrir: setor NULL -> SETOR_NAO_PERMITIDO" "$(tok "$(mot 'SELECT hub_chat_conversa_abrir(NULL);')")" "SETOR_NAO_PERMITIDO"
 R1="$(mot 'SELECT hub_chat_conversa_abrir(6);')"
-check "abrir: 1a vez -> reservada, com nome, telefone e CPF DA PROPRIA conta (para abrir no CMV)" "$(printf '%s' "$R1" | jq -c '[.estado,.nome,.telefone,.cpf]')" '["reservada","Ana Teste Nova","5541999990011","52998224725"]'
+check "abrir: 1a vez -> reservada, com nome e CPF DA PROPRIA conta; SEM telefone (0143/R1: entrada sem telefone)" "$(printf '%s' "$R1" | jq -c '[.estado,.nome,has("telefone"),.cpf]')" '["reservada","Ana Teste Nova",false,"52998224725"]'
 check "abrir: 2a vez durante a reserva -> ocupada (sem 2a abertura)" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -r .estado)" "ocupada"
 check "abrir: outro setor da mesma conta e independente -> reservada" "$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado)" "reservada"
 own "UPDATE \"ChatMotoristaConversa\" SET reservado_ate = now() - interval '1 second' WHERE setor_id=9" >/dev/null
@@ -395,6 +408,78 @@ check "link: /chat?setor=6 aceito" "$(LNK2 '/chat?setor=6')" ""
 for ruim in '/chat?setor=' '/chat?setor=x' '/chat?setor=1&a=2' '/chat?setor=1234567890' '/chat?outro=1' '/chat?setor=1#x' 'https://evil.example/chat?setor=1' '/chat/?setor=1'; do
   check "link: '$ruim' recusado" "$(LNK2 "$ruim")" 'violates check constraint "notificacaomotorista_link_chk"'
 done
+
+# ============================ 0143: chamar motorista (porta da equipe) + R2 + Achado ============================
+MOTG='{"motorista_cnpj":"91000000000007","escopo":[]}'   # G: elegivel (9101), sem conversa ainda
+H3='c3d4e5f60718293a4b5c6d7e8f90a1b2'; H4='d4e5f60718293a4b5c6d7e8f90a1b2c3'
+psql_t -q <<'SQL' >"$TMP/seed43.log" 2>&1 || { echo "FAIL: seed 0143"; cat "$TMP/seed43.log"; exit 1; }
+INSERT INTO "Usuario" (email, senha_hash, nome) VALUES
+  ('fac@example.com','x','FinAprov 9101'),('fin@example.com','x','Fin 9101'),('lei@example.com','x','Leitura 9101'),
+  ('opf@example.com','x','Op 9102');
+INSERT INTO "UsuarioEntidade" (usuario_id, empresa_id, papel_id, ativo) VALUES
+  ((SELECT id FROM "Usuario" WHERE email='fac@example.com'), 9101, (SELECT id FROM "Papel" WHERE nome='financeiro_aprovador'), true),
+  ((SELECT id FROM "Usuario" WHERE email='fin@example.com'), 9101, (SELECT id FROM "Papel" WHERE nome='financeiro'), true),
+  ((SELECT id FROM "Usuario" WHERE email='lei@example.com'), 9101, (SELECT id FROM "Papel" WHERE nome='leitura'), true),
+  ((SELECT id FROM "Usuario" WHERE email='opf@example.com'), 9102, (SELECT id FROM "Papel" WHERE nome='operador'), true);
+SQL
+usr() { printf '{"sub":"%s","empresa_ativa":"%s","escopo":[%s]}' "$(own "SELECT id FROM \"Usuario\" WHERE email='$1'")" "$2" "$2"; }
+FAC="$(usr fac@example.com 9101)"; FIN="$(usr fin@example.com 9101)"; LEI="$(usr lei@example.com 9101)"; OPF="$(usr opf@example.com 9102)"
+GC=$(cid $G); CC=$(cid $C)
+eq() { as "$1" "$2"; }
+
+# --- RBAC / permissao ---
+check "RBAC: chat_app.chamar_motorista nos 5 papeis (sem leitura)" "$(own "SELECT string_agg(p.nome, ',' ORDER BY p.nome) FROM \"PapelPermissao\" pp JOIN \"Papel\" p ON p.id=pp.papel_id JOIN \"Permissao\" pe ON pe.id=pp.permissao_id WHERE pe.codigo='chat_app.chamar_motorista'")" "admin_entidade,admin_plataforma,financeiro,financeiro_aprovador,operador"
+check "permissao: leitura -> PERMISSAO_NEGADA (setores e abrir)" "$(tok "$(eq "$LEI" 'SELECT hub_chat_equipe_setores();')")|$(tok "$(eq "$LEI" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);")")" "PERMISSAO_NEGADA|PERMISSAO_NEGADA"
+check "permissao: claim de motorista (sem sub/permissao) -> PERMISSAO_NEGADA" "$(tok "$(eq "$MOTG" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);")")" "PERMISSAO_NEGADA"
+check "permissao: operador de empresa FORA do grupo Movee (modulo ligado la) -> PERMISSAO_NEGADA" "$(tok "$(eq "$OPF" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);")")" "PERMISSAO_NEGADA"
+check "permissao: admin_entidade, operador, financeiro e financeiro_aprovador leem os setores" "$(for u in "$ADM" "$OPR" "$FIN" "$FAC"; do eq "$u" 'SELECT hub_chat_equipe_setores();' | jq -c .setorIds; done | sort -u)" "[6,9]"
+check "equipe: conta fora do grupo Movee (C) -> CHAT_INDISPONIVEL; conta inexistente idem" "$(tok "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($CC, 6);")")|$(tok "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir(0, 6);")")" "CHAT_INDISPONIVEL|CHAT_INDISPONIVEL"
+check "equipe: setor fora da config -> SETOR_NAO_PERMITIDO" "$(tok "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 77);")")" "SETOR_NAO_PERMITIDO"
+check "GRANT: internas (8) SEM EXECUTE para authenticated nem PUBLIC" "$(own "SELECT count(*) FILTER (WHERE has_function_privilege('authenticated', p.oid, 'EXECUTE') OR has_function_privilege('public', p.oid, 'EXECUTE'))||'|'||count(*) FROM pg_proc p WHERE p.proname IN ('hub_chat_conta_elegivel','hub_chat_conversa_abrir_conta','hub_chat_conversa_registrar_conta','hub_chat_conversa_fixado_conta','hub_chat_conversa_liberar_conta','hub_chat_conversa_marcar_conta','hub_chat_conversa_descartar_conta','hub_chat_equipe_conta')")" "0|8"
+check "GRANT: authenticated chamando interna direto -> permission denied" "$(tok "$(eq "$ADM" "SELECT hub_chat_conversa_abrir_conta($GC, 6, false);")")" "permission denied"
+check "GRANT: 9 RPCs novas (equipe + marcar/descartar do app) com EXECUTE a authenticated; PUBLIC sem nada" "$(own "SELECT count(*) FILTER (WHERE has_function_privilege('authenticated', p.oid, 'EXECUTE'))||'|'||count(*) FILTER (WHERE has_function_privilege('public', p.oid, 'EXECUTE')) FROM pg_proc p WHERE p.proname IN ('hub_chat_equipe_setores','hub_chat_equipe_conversa_abrir','hub_chat_equipe_conversa_registrar','hub_chat_equipe_conversa_fixado','hub_chat_equipe_conversa_liberar','hub_chat_equipe_conversa_marcar','hub_chat_equipe_conversa_descartar','hub_chat_conversa_marcar','hub_chat_conversa_descartar')")" "9|0"
+
+# --- corrida real: equipe x motorista pedem a MESMA conversa nova (G x 9) ---
+( eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" | jq -r .estado > "$TMP/eqcorr.1" ) &
+( as "$MOTG" 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado > "$TMP/eqcorr.2" ) &
+wait
+check "lock: equipe x motorista simultaneos -> 1 reservada + 1 ocupada (uma entrada no CMV)" "$(cat "$TMP"/eqcorr.* | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}')" "ocupada=1 reservada=1 "
+
+# --- ciclo da equipe: reservar -> registrar -> fixado -> encerrado; nao_lidas intacto ---
+R43="$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);")"
+check "equipe abrir: reservada com nome e CPF, sem telefone" "$(printf '%s' "$R43" | jq -c '[.estado,(.nome|type),has("telefone")]')" '["reservada","string",false]'
+eq "$OPR" "SELECT hub_chat_equipe_conversa_registrar($GC, 6, '8', '$H3', NULL);" >/dev/null
+check "registrar: canal novo validado agora e a encerrar (R2, janela de 10 min)" "$(conv "(validado_em > now() - interval '1 minute')::text||'|'||(encerrar_ate BETWEEN now() + interval '9 minutes' AND now() + interval '10 minutes')::text" $G 6)" "true|true"
+check "equipe abrir pronta: ticketId null, fixar e encerrar true, validadoEm presente" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);" | jq -c '[.estado,.ticketId,.fixar,.encerrar,(.validadoEm!=null)]')" '["pronta",null,true,true,true]'
+eq "$OPR" "SELECT hub_chat_equipe_conversa_fixado($GC, 6, 175900);" >/dev/null
+eq "$OPR" "SELECT hub_chat_equipe_conversa_marcar($GC, 6, 'encerrado');" >/dev/null
+check "fixado + encerrado: pronta devolve ticketId e nada pendente" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);" | jq -c '[.ticketId,.fixar,.encerrar]')" '[175900,false,false]'
+check "webhook acha a conversa aberta pela equipe pelo ticket" "$(wh "SELECT hub_chat_conversa_por_ticket(175900);" | jq -c '[.contaId,.setorId]')" "[$GC,6]"
+check "marcar: acao invalida -> VALIDACAO" "$(tok "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_marcar($GC, 6, 'x');")")" "VALIDACAO"
+own "UPDATE \"ChatMotoristaConversa\" SET nao_lidas = 3 WHERE conta_motorista_id=$GC AND setor_id=6" >/dev/null
+eq "$FAC" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);" >/dev/null
+check "nao_lidas: abrir pela EQUIPE nao zera (financeiro_aprovador)" "$(conv 'nao_lidas' $G 6)" "3"
+as "$MOTG" 'SELECT hub_chat_conversa_abrir(6);' >/dev/null
+check "nao_lidas: o MOTORISTA abrindo zera (invólucro do app sem regressao)" "$(conv 'nao_lidas' $G 6)" "0"
+check "invólucro do app devolve o mesmo canal (c,h) que a equipe registrou" "$(as "$MOTG" 'SELECT hub_chat_conversa_abrir(6);' | jq -c '[.estado,.h]')" "[\"pronta\",\"$H3\"]"
+
+# --- R2: janela de re-tentativa do encerramento ---
+# a reserva viva da corrida acima (G x 9) e expirada a mao para a equipe retomar
+own "UPDATE \"ChatMotoristaConversa\" SET reservado_ate = now() - interval '1 second' WHERE conta_motorista_id=$GC AND setor_id=9" >/dev/null
+eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" >/dev/null
+as "$MOTG" "SELECT hub_chat_conversa_registrar(9, '8', '$H4', NULL);" >/dev/null
+own "UPDATE \"ChatMotoristaConversa\" SET encerrar_ate = now() - interval '1 second' WHERE conta_motorista_id=$GC AND setor_id=9" >/dev/null
+check "R2: passada a janela, encerrar=false (nao fecha conversa em que o motorista ja pode ter escrito)" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" | jq -c .encerrar)" "false"
+
+# --- Achado: descartar canal que o CMV nao conhece ---
+check "descartar com h de OUTRO canal -> nada apagado" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_descartar($GC, 9, '$H3');" >/dev/null; conv 'count(*)' $G 9)" "1"
+as "$MOTG" "SELECT hub_chat_conversa_descartar(9, '$H4');" >/dev/null
+check "descartar (app) com o h certo -> linha some e o proximo abrir reserva de novo" "$(conv 'count(*)' $G 9)|$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" | jq -r .estado)" "0|reservada"
+eq "$OPR" "SELECT hub_chat_equipe_conversa_liberar($GC, 9);" >/dev/null
+check "liberar (equipe): apaga so a reserva" "$(conv 'count(*)' $G 9)|$(conv 'count(*)' $G 6)" "0|1"
+own "UPDATE \"ChatMotoristaConversa\" SET validado_em = NULL WHERE conta_motorista_id=$GC AND setor_id=6" >/dev/null
+check "validado: linha antiga (validado_em NULL) devolve validadoEm null; marcar validado carimba" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);" | jq -c .validadoEm)|$(as "$MOTG" "SELECT hub_chat_conversa_marcar(6, 'validado');" >/dev/null; conv "(validado_em IS NOT NULL)::text" $G 6)" "null|true"
+check "motorista nao alcanca conversa de outra conta pelos invólucros (descartar com h alheio nao apaga)" "$(mot "SELECT hub_chat_conversa_descartar(6, '$H3');" >/dev/null; conv 'count(*)' $G 6)" "1"
 
 echo "===================================================================="
 echo "CHAT-MOTORISTA-DB${CHAT_NEG:+ (controle negativo: $CHAT_NEG)}: PASS=$passes FAIL=$fails"

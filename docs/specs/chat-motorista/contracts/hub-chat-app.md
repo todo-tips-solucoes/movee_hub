@@ -35,3 +35,19 @@ Ordem: `atualizarConexao` → só com 2xx grava `hub_chat_app_config_salvar` →
 `502 { erro: 'CMV_RECUSOU' }` e nada gravado. Responde o mesmo corpo do `GET`.
 
 Textos da tela: research.md não inventa; os literais estão em spec.md §Textos.
+
+## Chamar motorista (0143 — `docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md`)
+
+Permissão `chat_app.chamar_motorista` (admin_plataforma, admin_entidade, operador, financeiro,
+financeiro_aprovador; `leitura` não). Erro sempre `{ "erro": "<CÓDIGO>" }`, como o resto da rota.
+
+- `GET /api/v1/hub/chat-app/setores-chamar` → `200 { "setores": [{ "id": 3, "nome": "Cadastro" }] }`
+  (configurados no app ∩ atuais no CMV). `503 CMV_DESLIGADO|CMV_INDISPONIVEL`.
+- `POST /api/v1/hub/chat-app/chamar` `{ "contaMotoristaId": 7, "setorId": 3 }` (limite 20/15 min por usuário)
+  → `200 { "ticketId": 175887, "reutilizada": false }` · `400 VALIDACAO` · `403 PERMISSAO_NEGADA|FORA_DO_GRUPO_MOVEE`
+  · `409 CONVERSA_EM_ABERTURA` (+Retry-After) · `422 CHAT_INDISPONIVEL|SETOR_NAO_PERMITIDO`
+  · `429 CMV_OCUPADO|HUB_SEM_VAGA|LIMITE_EXCEDIDO` (+Retry-After nos dois primeiros) · `502 CMV_RECUSOU`
+  · `503 CMV_INDISPONIVEL|CMV_DESLIGADO`.
+  Abre pela mesma rotina do app (`lib/chat-conversa-abrir.js`): entrada sem telefone → fixa o setor → encerra o
+  ticket (`POST /api/messages/finish`). Teto do hub: 2 entradas novas/min. Resposta e auditoria
+  (`chat_app.chamar_motorista`) nunca levam `h`, URL do canal, nome, telefone ou CPF.

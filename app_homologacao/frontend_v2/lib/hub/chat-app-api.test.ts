@@ -5,9 +5,13 @@ import {
   ChatAppApiError,
   MENSAGENS_CHAT_APP,
   TEXTO_CMV_RECUSOU,
+  chamarMotorista,
+  erroChamar,
+  listarSetoresChamar,
   mensagemChatApp,
   obterChatApp,
   salvarChatApp,
+  textoOcupado,
 } from './chat-app-api';
 
 const TOKENS = ['CMV_RECUSOU', 'CMV_INDISPONIVEL', 'CMV_DESLIGADO', 'SETOR_DESCONHECIDO', 'VALIDACAO'];
@@ -58,5 +62,76 @@ describe('chamadas', () => {
   it('GET devolve o corpo', async () => {
     stubFetch({ cmvDisponivel: true }, 200);
     expect((await obterChatApp()).cmvDisponivel).toBe(true);
+  });
+});
+
+describe('chamar motorista', () => {
+  function stubFetchHeaders(body: unknown, status: number, headers: Record<string, string> = {}) {
+    const f = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        ({ status, ok: status >= 200 && status < 300, json: async () => body, headers: new Headers(headers) }) as unknown as Response
+    );
+    vi.stubGlobal('fetch', f);
+    return f;
+  }
+
+  it('POST leva exatamente { contaMotoristaId, setorId }', async () => {
+    const f = stubFetchHeaders({ ticketId: 9, reutilizada: false }, 200);
+    const r = await chamarMotorista({ contaMotoristaId: 7, setorId: 3, extra: 1 } as never);
+    const [url, init] = f.mock.calls[0];
+    expect(url).toBe('/api/v1/hub/chat-app/chamar');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({ contaMotoristaId: 7, setorId: 3 });
+    expect(r).toEqual({ ticketId: 9, reutilizada: false });
+  });
+
+  it('GET de setores usa a rota própria (não a da config)', async () => {
+    const f = stubFetchHeaders({ setores: [{ id: 1, nome: 'Financeiro' }] }, 200);
+    expect((await listarSetoresChamar()).setores).toEqual([{ id: 1, nome: 'Financeiro' }]);
+    expect(f.mock.calls[0][0]).toBe('/api/v1/hub/chat-app/setores-chamar');
+  });
+
+  it.each([
+    [429, 'CMV_OCUPADO'],
+    [429, 'HUB_SEM_VAGA'],
+    [409, 'CONVERSA_EM_ABERTURA'],
+  ])('%s %s → "Muitas conversas novas" com o Retry-After', async (status, erro) => {
+    stubFetchHeaders({ erro }, status, { 'Retry-After': '45' });
+    const e = await chamarMotorista({ contaMotoristaId: 7, setorId: 3 }).catch((x: unknown) => x);
+    expect((e as ChatAppApiError).retryAfter).toBe(45);
+    expect(erroChamar(e)).toEqual({ texto: textoOcupado(45), esperaSeg: 45 });
+    expect(textoOcupado(45)).toBe('Muitas conversas novas agora. Tente de novo em 45 segundos.');
+  });
+
+  it('ocupado sem Retry-After legível espera 30 s', async () => {
+    stubFetchHeaders({ erro: 'CMV_OCUPADO' }, 429, { 'Retry-After': 'xyz' });
+    const e = await chamarMotorista({ contaMotoristaId: 7, setorId: 3 }).catch((x: unknown) => x);
+    expect(erroChamar(e).esperaSeg).toBe(30);
+  });
+
+  it.each(['CMV_INDISPONIVEL', 'CMV_DESLIGADO'])('503 %s reaproveita MENSAGENS_CHAT_APP', async (erro) => {
+    stubFetchHeaders({ erro }, 503);
+    const e = await chamarMotorista({ contaMotoristaId: 7, setorId: 3 }).catch((x: unknown) => x);
+    expect(erroChamar(e)).toEqual({ texto: MENSAGENS_CHAT_APP[erro], esperaSeg: 0 });
+  });
+
+  it.each(['VALIDACAO', 'CHAT_INDISPONIVEL', 'SETOR_NAO_PERMITIDO', 'CMV_RECUSOU', 'LIMITE_EXCEDIDO', 'PERMISSAO_NEGADA'])(
+    '%s tem texto próprio, sem o token cru e sem segurar o botão',
+    async (erro) => {
+      stubFetchHeaders({ erro }, 422);
+      const e = await chamarMotorista({ contaMotoristaId: 7, setorId: 3 }).catch((x: unknown) => x);
+      const r = erroChamar(e);
+      expect(r.texto).not.toContain(erro);
+      expect(r.texto).not.toMatch(/^Erro \d+/);
+      expect(r.esperaSeg).toBe(0);
+    }
+  );
+
+  it('VALIDACAO e CMV_RECUSOU do chamar não usam o texto da tela de config', async () => {
+    for (const erro of ['VALIDACAO', 'CMV_RECUSOU']) {
+      stubFetchHeaders({ erro }, 400);
+      const e = await chamarMotorista({ contaMotoristaId: 7, setorId: 3 }).catch((x: unknown) => x);
+      expect(erroChamar(e).texto).not.toBe(MENSAGENS_CHAT_APP[erro]);
+    }
   });
 });
