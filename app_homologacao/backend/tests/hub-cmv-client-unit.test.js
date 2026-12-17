@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const {
-  criarClienteCmv, CmvErro, extrairLista, extrairId, montarNomeContato, variantesTelefoneBR, assinaturaConfere, telefoneParaEntrada, montarUrlCanal,
+  criarClienteCmv, CmvErro, extrairLista, extrairId, montarNomeContato, variantesTelefoneBR, assinaturaConfere, montarUrlCanal,
 } = require('../lib/cmv-client');
 
 const ENV = { CMV_API_BASE_URL: 'https://cmv.exemplo', CMV_CHAT_TOKEN: 'TOKEN-FALSO' };
@@ -191,9 +191,9 @@ test('limitador da entrada: loga restante e reset crus (200 e 429), só números
   const comH = (status, corpo, h) => async () => ({ ...resp(status, corpo), headers: new Headers(h) });
   const log = espiaoLog();
   await cliente({ env: ENV2, log, fetchImpl: comH(200, { success: true, c: 8, h: H32 }, { 'ratelimit-limit': '5', 'ratelimit-remaining': '4', 'ratelimit-reset': '900' }) })
-    .c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' });
+    .c.abrirConversaCanal({ nome: 'Ana' });
   await assert.rejects(cliente({ env: ENV2, log, fetchImpl: comH(429, {}, { 'ratelimit-limit': '5', 'ratelimit-remaining': '0', 'ratelimit-reset': '<x>' }) })
-    .c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), (e) => e.status === 429 && e.retryAfter === 30);
+    .c.abrirConversaCanal({ nome: 'Ana' }), (e) => e.status === 429 && e.retryAfter === 30);
   const lim = log.linhas.filter((l) => l.includes('[cmv] limite'));
   assert.deepEqual(lim, [
     '[cmv] limite operacao=abrirConversaCanal status=200 restante=4 reset=900',
@@ -202,31 +202,24 @@ test('limitador da entrada: loga restante e reset crus (200 e 429), só números
   for (const proibido of ['Ana', '41999990001', H32, ENTRADA, '<x>']) assert.equal(log.linhas.join('\n').includes(proibido), false);
 
   const semH = espiaoLog();
-  await cliente({ env: ENV2, log: semH, fetchImpl: async () => resp(200, { success: true, c: 8, h: H32 }) }).c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' });
+  await cliente({ env: ENV2, log: semH, fetchImpl: async () => resp(200, { success: true, c: 8, h: H32 }) }).c.abrirConversaCanal({ nome: 'Ana' });
   assert.equal(semH.linhas.some((l) => l.includes('[cmv] limite')), false);
 });
 
-test('abrirConversaCanal: POST público na rota da página, corpo do formulário, SEM Authorization', async () => {
+test('abrirConversaCanal: POST público na rota da página, SEMPRE sem telefone (R1), SEM Authorization', async () => {
   const vistas = [];
   const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, { success: true, c: 8, h: H32 }); } });
-  const r = await c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana — CPF 123.456.789-09' });
+  const r = await c.abrirConversaCanal({ nome: 'Ana — CPF 123.456.789-09' });
   assert.deepEqual(r, { c: '8', h: H32 });
   assert.equal(vistas[0].u, `https://cmv.exemplo/external-chat-entrada/${ENTRADA}/conversa`);
   assert.equal(vistas[0].o.method, 'POST');
   assert.equal(vistas[0].o.headers.Authorization, undefined);
   assert.deepEqual(JSON.parse(vistas[0].o.body), {
-    ddi: '55', telefone: '41999990001', semTelefone: false, nome: 'Ana — CPF 123.456.789-09', aceite: true, website: '',
+    ddi: '55', telefone: '', semTelefone: true, nome: 'Ana — CPF 123.456.789-09', aceite: true, website: '',
   });
-});
-
-test('abrirConversaCanal: telefone ausente/fora do padrão → semTelefone', async () => {
-  for (const tel of [null, '', '14155550100', '5541']) {
-    const vistas = [];
-    const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push(JSON.parse(o.body)); return resp(200, { success: true, c: 8, h: H32 }); } });
-    await c.abrirConversaCanal({ telefone: tel, nome: 'X' });
-    assert.deepEqual([vistas[0].semTelefone, vistas[0].telefone], [true, ''], String(tel));
-  }
-  assert.deepEqual(telefoneParaEntrada('5511967296849'), { telefone: '11967296849', semTelefone: false });
+  // telefone passado por engano é ignorado: o nome do contato no CMV tem de ser o nosso
+  await c.abrirConversaCanal({ nome: 'X' });
+  assert.deepEqual([JSON.parse(vistas[1].o.body).telefone, JSON.parse(vistas[1].o.body).semTelefone], ['', true]);
 });
 
 test('recusa do CMV: lê só o código ERR_ do corpo (loga cmv=), nunca texto livre; 429/5xx não leem corpo', async () => {
@@ -246,67 +239,19 @@ test('recusa do CMV: lê só o código ERR_ do corpo (loga cmv=), nunca texto li
   assert.equal(log.linhas.join('\n').includes('Ana'), false);
 });
 
-test('abrirConversaCanal sem telefone e conexão que exige telefone: CMV_TELEFONE_OBRIGATORIO e 10 min sem gastar entrada; com telefone segue', async () => {
-  let n = 0; let aceita = false;
-  const { c } = cliente({ env: ENV2, fetchImpl: async () => { n += 1; return aceita ? resp(200, { success: true, c: 8, h: H32 }) : resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' }); } });
-  const obrig = (e) => e instanceof CmvErro && e.codigo === 'CMV_TELEFONE_OBRIGATORIO';
-  await assert.rejects(c.abrirConversaCanal({ telefone: null, nome: 'X' }), obrig);
-  await assert.rejects(c.abrirConversaCanal({ telefone: '', nome: 'Y' }), obrig);
-  assert.equal(n, 1, 'a 2ª conta sem telefone não chama o CMV');
-  // recusa num pedido COM telefone não barra as contas sem telefone de outro cliente
-  const outro = cliente({ env: ENV2, fetchImpl: async () => resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' }) }).c;
-  await assert.rejects(outro.abrirConversaCanal({ telefone: '5541999990001', nome: 'Z' }), obrig);
-  await assert.rejects(outro.abrirConversaCanal({ telefone: null, nome: 'X' }), obrig); // chamou o CMV (não estava barrado)
-  aceita = true;
-  assert.deepEqual(await c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Z' }), { c: '8', h: H32 });
-  assert.equal(n, 2, 'conta com telefone não é barrada');
-  const agora = Date.now; Date.now = () => agora() + 10 * 60_000 + 1;
-  try {
-    assert.deepEqual(await c.abrirConversaCanal({ telefone: null, nome: 'X' }), { c: '8', h: H32 });
-  } finally { Date.now = agora; }
-  assert.equal(n, 3, 'passados 10 min, tenta de novo (a conexão pode ter passado a aceitar)');
-});
-
-test('abrirConversaCanal: celular que o CMV recusa como inválido → entra sem telefone (1 retentativa); outras recusas não', async () => {
-  const corpos = [];
-  const fetchImpl = (respostas) => async (_u, init) => { corpos.push(JSON.parse(init.body)); return respostas.shift(); };
-  const invalido = () => resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_INVALID_PHONE' });
-  const ok = () => resp(200, { success: true, c: 8, h: H32 });
-  const a = cliente({ env: ENV2, fetchImpl: fetchImpl([invalido(), ok()]) }).c;
-  assert.deepEqual(await a.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), { c: '8', h: H32 });
-  assert.deepEqual(corpos.map((b) => [b.telefone, b.semTelefone]), [['41999990001', false], ['', true]]);
-  // conexão que não aceita sem telefone: a 2ª recusa sobe (o app mostra a mensagem de cadastro)
-  corpos.length = 0;
-  const b = cliente({ env: ENV2, fetchImpl: fetchImpl([invalido(), resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' })]) }).c;
-  await assert.rejects(b.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), (e) => e.codigo === 'CMV_TELEFONE_OBRIGATORIO');
-  assert.equal(corpos.length, 2);
-  // outra recusa (ex.: nome) não retenta
-  corpos.length = 0;
-  const d = cliente({ env: ENV2, fetchImpl: fetchImpl([resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_NAME_REQUIRED' })]) }).c;
-  await assert.rejects(d.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), (e) => e.codigo === 'CMV_RECUSOU');
-  assert.equal(corpos.length, 1);
-});
-
-test('abrirConversaCanal: a recusa da retentativa arma o bloqueio de 10 min (celular inválido passa a gastar 1 entrada)', async () => {
-  const corpos = [];
-  const { c } = cliente({ env: ENV2, fetchImpl: async (_u, init) => {
-    const b = JSON.parse(init.body); corpos.push(b.semTelefone);
-    return resp(400, { error: b.semTelefone ? 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' : 'ERR_EXTERNAL_CHAT_ENTRY_INVALID_PHONE' });
-  } });
-  const obrig = (e) => e.codigo === 'CMV_TELEFONE_OBRIGATORIO';
-  await assert.rejects(c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), obrig);
-  assert.deepEqual(corpos, [false, true]);
-  await assert.rejects(c.abrirConversaCanal({ telefone: null, nome: 'X' }), obrig);
-  assert.deepEqual(corpos, [false, true], 'conta sem telefone não chama o CMV durante o bloqueio');
-  await assert.rejects(c.abrirConversaCanal({ telefone: '5541999990001', nome: 'Ana' }), obrig);
-  assert.deepEqual(corpos, [false, true, false], 'celular inválido com bloqueio: 1 chamada, sem retentativa');
+test('abrirConversaCanal: conexão que não aceita sem telefone → CMV_RECUSOU com o código do CMV no log, 1 chamada só', async () => {
+  let n = 0;
+  const { c, log } = cliente({ env: ENV2, fetchImpl: async () => { n += 1; return resp(400, { error: 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED' }); } });
+  await assert.rejects(c.abrirConversaCanal({ nome: 'Ana' }), (e) => e instanceof CmvErro && e.codigo === 'CMV_RECUSOU' && e.tipo === 'negocio');
+  assert.equal(n, 1);
+  assert.ok(log.linhas.some((x) => x.includes('cmv=ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED')));
 });
 
 test('abrirConversaCanal: sem CMV_CHAT_ENTRADA (ou não-UUID) → erro claro e zero chamadas', async () => {
   for (const env of [ENV, { ...ENV, CMV_CHAT_ENTRADA: '../x' }]) {
     let n = 0;
     const { c, log } = cliente({ env, fetchImpl: async () => { n += 1; return resp(200, {}); } });
-    await assert.rejects(c.abrirConversaCanal({ telefone: '5541999990001', nome: 'X' }), (e) => e instanceof CmvErro && e.codigo === 'CMV_ENTRADA_AUSENTE');
+    await assert.rejects(c.abrirConversaCanal({ nome: 'X' }), (e) => e instanceof CmvErro && e.codigo === 'CMV_ENTRADA_AUSENTE');
     assert.equal(n, 0);
     assert.ok(log.linhas.some((l) => l.includes('CMV_ENTRADA_AUSENTE')));
   }
@@ -314,17 +259,17 @@ test('abrirConversaCanal: sem CMV_CHAT_ENTRADA (ou não-UUID) → erro claro e z
 
 test('abrirConversaCanal: 429 (limitador da página) → CMV_INDISPONIVEL; resposta sem c/h → CANAL_SEM_CONVERSA', async () => {
   const a = cliente({ env: ENV2, fetchImpl: async () => resp(429, {}) });
-  await assert.rejects(a.c.abrirConversaCanal({ telefone: null, nome: 'X' }), (e) => e.codigo === 'CMV_INDISPONIVEL' && e.tipo === 'indisponivel');
+  await assert.rejects(a.c.abrirConversaCanal({ nome: 'X' }), (e) => e.codigo === 'CMV_INDISPONIVEL' && e.tipo === 'indisponivel');
   for (const corpo of [{ success: false }, { success: true, c: 8 }, { success: true, c: 8, h: '../../x' }, null]) {
     const b = cliente({ env: ENV2, fetchImpl: async () => resp(200, corpo) });
-    await assert.rejects(b.c.abrirConversaCanal({ telefone: null, nome: 'X' }), (e) => e.codigo === 'CANAL_SEM_CONVERSA');
+    await assert.rejects(b.c.abrirConversaCanal({ nome: 'X' }), (e) => e.codigo === 'CANAL_SEM_CONVERSA');
   }
 });
 
 test('429: retryAfter vem de retry-after (ou ratelimit-reset), teto 60 s, padrão 30 s', async () => {
   const com = (h) => cliente({ env: ENV2, fetchImpl: async () => ({ ...resp(429, {}), headers: new Headers(h) }) }).c;
   for (const [h, esperado] of [[{ 'retry-after': '12' }, 12], [{ 'ratelimit-reset': '7' }, 7], [{ 'retry-after': '9999' }, 60], [{}, 30], [{ 'retry-after': 'x' }, 30]]) {
-    await assert.rejects(com(h).abrirConversaCanal({ telefone: null, nome: 'X' }), (e) => e.status === 429 && e.retryAfter === esperado, JSON.stringify(h));
+    await assert.rejects(com(h).abrirConversaCanal({ nome: 'X' }), (e) => e.status === 429 && e.retryAfter === esperado, JSON.stringify(h));
   }
 });
 
@@ -352,6 +297,13 @@ test('lerConfigCanal: 404 → null; ticketId inválido → null; c/h fora do for
   await assert.rejects(e500.c.lerConfigCanal('8', H32), (e) => e.codigo === 'CMV_INDISPONIVEL');
 });
 
+test('lerConfigCanal: 2xx com corpo ilegível ou não-objeto NÃO vira "canal não existe" (null): sobe CMV_INDISPONIVEL', async () => {
+  const html = cliente({ env: ENV2, fetchImpl: async () => ({ ...resp(200, {}), json: async () => { throw new SyntaxError('html'); } }) });
+  await assert.rejects(html.c.lerConfigCanal('8', H32), (e) => e instanceof CmvErro && e.codigo === 'CMV_INDISPONIVEL');
+  const lista = cliente({ env: ENV2, fetchImpl: async () => resp(200, [1]) });
+  await assert.rejects(lista.c.lerConfigCanal('8', H32), (e) => e instanceof CmvErro && e.codigo === 'CMV_INDISPONIVEL');
+});
+
 test('fixarSetorTicket: POST /api/tickets/updateAPI com Bearer e só ticketId+queueId', async () => {
   const vistas = [];
   const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, {}); } });
@@ -361,6 +313,17 @@ test('fixarSetorTicket: POST /api/tickets/updateAPI com Bearer e só ticketId+qu
   assert.deepEqual(JSON.parse(vistas[0].o.body), { ticketId: '175887', queueId: '6' });
   const r = cliente({ env: ENV2, fetchImpl: async () => resp(401, {}) });
   await assert.rejects(r.c.fixarSetorTicket(1, 2), (e) => e.codigo === 'CREDENCIAL_RECUSADA');
+});
+
+test('encerrarTicket (R2): POST /api/messages/finish com Bearer e só ticketId (string); recusa vira CmvErro', async () => {
+  const vistas = [];
+  const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, {}); } });
+  await c.encerrarTicket(175887);
+  assert.equal(vistas[0].u, 'https://cmv.exemplo/api/messages/finish');
+  assert.equal(vistas[0].o.method, 'POST');
+  assert.equal(vistas[0].o.headers.Authorization, 'Bearer TOKEN-FALSO');
+  assert.deepEqual(JSON.parse(vistas[0].o.body), { ticketId: '175887' });
+  await assert.rejects(cliente({ env: ENV2, fetchImpl: async () => resp(400, {}) }).c.encerrarTicket(1), (e) => e.codigo === 'CMV_RECUSOU');
 });
 
 test('urlCanal: página do Chat Externo com c, h e api (https) — o que o app valida', () => {

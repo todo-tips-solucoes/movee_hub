@@ -97,12 +97,6 @@ function variantesTelefoneBR(s) {
   return [];
 }
 
-/** Telefone do cadastro (55+DDD+número) → DDD+número sem o 55; fora do padrão → semTelefone (D3). */
-function telefoneParaEntrada(tel) {
-  const d = String(tel ?? '').replace(/\D/g, '');
-  return /^55\d{10,11}$/.test(d) ? { telefone: d.slice(2), semTelefone: false } : { telefone: '', semTelefone: true };
-}
-
 /** URL do canal para o app (o `h` é credencial: só para o dono da conversa). `api` = base da API, como a página lê. */
 function montarUrlCanal(c, h, apiBase) {
   const q = new URLSearchParams({ c, h, api: String(apiBase).replace(/\/+$/, '') });
@@ -131,11 +125,8 @@ function segundosDeEspera(headers) {
 
 // Código de recusa do CMV no corpo (`{ error: "ERR_..." }`, o mesmo que a página de entrada lê): só o código, nunca texto livre.
 const CODIGO_CMV = /^ERR_[A-Z_]{1,64}$/; // sem dígitos: nem um telefone vazaria por aqui
-const SEM_TELEFONE_RECUSADO = 'ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED';
-const TELEFONE_INVALIDO = 'ERR_EXTERNAL_CHAT_ENTRY_INVALID_PHONE';
 
 function classificar(status, headers, cmv = '') {
-  if (cmv === SEM_TELEFONE_RECUSADO) return Object.assign(new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', status), { cmv });
   if (status === 429) return Object.assign(new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 429), { retryAfter: segundosDeEspera(headers) });
   if (status === 401 || status === 403) return new CmvErro('indisponivel', 'CREDENCIAL_RECUSADA', status);
   if (status >= 500) return new CmvErro('indisponivel', 'CMV_INDISPONIVEL', status);
@@ -153,10 +144,6 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
 
   const registrar = (operacao, erro) =>
     log.warn(`[cmv] operacao=${operacao} codigo=${erro.codigo} status=${erro.status ?? 0}${erro.cmv ? ` cmv=${erro.cmv}` : ''}`);
-  // A conexão recusou entrar sem telefone: as próximas contas sem telefone nem tentam por 10 min (cada recusa
-  // gastaria 1 das 5 entradas/min que as contas COM telefone também usam). ponytail: memória do processo, 1 réplica;
-  // pedidos simultâneos antes da 1ª recusa ainda chegam ao CMV.
-  let semTelefoneRecusadoAte = 0;
 
   const falhar = (operacao, erro) => {
     registrar(operacao, erro);
@@ -206,7 +193,8 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       }
       return true;
     }
-    return res.json().catch(() => null);
+    // aceita404: null quer dizer 404 ("não existe"); corpo ilegível num 2xx não pode se passar por isso.
+    return res.json().catch(() => (aceita404 ? falhar(operacao, new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0)) : null));
   }
 
   // GET com corpo JSON (F11): fetch não permite, por isso https.request (R4).
@@ -287,29 +275,18 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
     // chama; sem autenticação, com limitador por origem). ponytail: teto do CMV = 5 entradas/janela POR IP e todo o
     // backend sai de um IP só; estourou → CmvErro 429 (rota devolve 429 CMV_OCUPADO). Upgrade: Degrau 1 (rota autenticada)
     // ou liberar o IP do backend no CMV. Será trocada pela rota autenticada pelo Token da
-    // Conexão (Degrau 1, pedido ao CMV) sem tocar nos chamadores. `telefone` = o do cadastro (com 55).
-    async abrirConversaCanal({ telefone, nome }) {
+    // Conexão (Degrau 1, pedido ao CMV) sem tocar nos chamadores.
+    // R1 (PLANO-CHAMAR-MOTORISTA, 16/12): entra SEMPRE sem telefone. Com telefone o CMV usa o nome do contato que já
+    // tem aquele número (ou o próprio número); sem telefone grava o nome que mandamos ("Nome — CPF ..."), que é o que o
+    // atendente busca. Depende de "Permitir entrar sem telefone" ligado na conexão: desligado, toda entrada volta
+    // CMV_RECUSOU com cmv=ERR_EXTERNAL_CHAT_ENTRY_PHONE_REQUIRED no log.
+    async abrirConversaCanal({ nome }) {
       if (!UUID.test(entrada)) return falhar('abrirConversaCanal', new CmvErro('indisponivel', 'CMV_ENTRADA_AUSENTE', 0));
-      const entrar = (t) => {
-        if (t.semTelefone && Date.now() < semTelefoneRecusadoAte) {
-          return falhar('abrirConversaCanal', new CmvErro('negocio', 'CMV_TELEFONE_OBRIGATORIO', 0));
-        }
-        return chamar(
-          'abrirConversaCanal', 'POST', `/external-chat-entrada/${entrada}/conversa`,
-          { ddi: '55', telefone: t.telefone, semTelefone: t.semTelefone, nome, aceite: true, website: '' },
-          { lerCorpo: true, publica: true },
-        ).catch((e) => {
-          if (t.semTelefone && e.codigo === 'CMV_TELEFONE_OBRIGATORIO') semTelefoneRecusadoAte = Date.now() + 10 * 60_000;
-          throw e;
-        });
-      };
-      const t = telefoneParaEntrada(telefone);
-      // Celular do cadastro que o CMV não aceita: entra sem telefone (a conversa é da conta, guardada no hub; o
-      // telefone não identifica ninguém aqui). Custa 1 entrada a mais, uma vez por conta×setor.
-      const corpo = await entrar(t).catch((e) => {
-        if (t.semTelefone || e.cmv !== TELEFONE_INVALIDO) throw e;
-        return entrar({ telefone: '', semTelefone: true });
-      });
+      const corpo = await chamar(
+        'abrirConversaCanal', 'POST', `/external-chat-entrada/${entrada}/conversa`,
+        { ddi: '55', telefone: '', semTelefone: true, nome, aceite: true, website: '' },
+        { lerCorpo: true, publica: true },
+      );
       const c = String(corpo?.c ?? '');
       const h = typeof corpo?.h === 'string' ? corpo.h : '';
       if (!corpo || corpo.success === false || !REF_C.test(c) || !REF_H.test(h)) {
@@ -324,7 +301,8 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       const corpo = await chamar('lerConfigCanal', 'GET', `/external-chat-canal/${c}/${h}/config`, undefined, {
         lerCorpo: true, publica: true, aceita404: true,
       });
-      if (!corpo || typeof corpo !== 'object') return null;
+      if (corpo === null) return null; // 404
+      if (typeof corpo !== 'object' || Array.isArray(corpo)) throw new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0);
       const id = Number(corpo.ticketId);
       return {
         ticketId: Number.isSafeInteger(id) && id > 0 ? id : null,
@@ -336,6 +314,12 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
     // Só ticketId e queueId (o resto do ticket não muda); avisa o webhook com origemDoEvento "api".
     async fixarSetorTicket(ticketId, queueId) {
       await chamar('fixarSetorTicket', 'POST', '/api/tickets/updateAPI', { ticketId: String(ticketId), queueId: String(queueId) });
+    },
+
+    // R2: encerra o ticket aberto pela entrada ("API Encerrar Ticket", selo Todas, Token da Conexão). Volta para
+    // Aguardando quando o motorista escreve; a conclusão da conexão (vazia hoje) sairia ao motorista a cada encerramento.
+    async encerrarTicket(ticketId) {
+      await chamar('encerrarTicket', 'POST', '/api/messages/finish', { ticketId: String(ticketId) });
     },
   };
 }
@@ -357,6 +341,5 @@ module.exports = {
   montarNomeContato,
   variantesTelefoneBR,
   assinaturaConfere,
-  telefoneParaEntrada,
   montarUrlCanal,
 };

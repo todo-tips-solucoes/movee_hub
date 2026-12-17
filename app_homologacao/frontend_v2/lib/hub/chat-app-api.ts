@@ -59,17 +59,29 @@ export const MENSAGENS_CHAT_APP: Record<string, string> = {
 };
 
 export class ChatAppApiError extends HubApiError {
-  constructor(status: number, message: string, codigo?: string) {
+  constructor(
+    status: number,
+    message: string,
+    codigo?: string,
+    /** Segundos do `Retry-After` (409/429), quando vier legível. */
+    public readonly retryAfter?: number
+  ) {
     super(status, message, codigo);
     this.name = 'ChatAppApiError';
   }
+}
+
+function segundosRetryAfter(headers?: Headers): number | undefined {
+  const n = Number(headers?.get('Retry-After'));
+  return Number.isFinite(n) && n > 0 ? Math.ceil(n) : undefined;
 }
 
 export const mensagemChatApp = (body: Record<string, unknown>, status: number): string =>
   mensagemPorCodigo(MENSAGENS_CHAT_APP, body, status);
 
 const request = criarRequest(
-  (status, body) => new ChatAppApiError(status, mensagemChatApp(body, status), codigoDoErro(body))
+  (status, body, headers) =>
+    new ChatAppApiError(status, mensagemChatApp(body, status), codigoDoErro(body), segundosRetryAfter(headers))
 );
 
 export const obterChatApp = (): Promise<ChatApp> => request<ChatApp>(BASE);
@@ -77,3 +89,53 @@ export const obterChatApp = (): Promise<ChatApp> => request<ChatApp>(BASE);
 /** O corpo é EXATAMENTE `{ setorIds, saudacao }` (o backend lê por whitelist). */
 export const salvarChatApp = ({ setorIds, saudacao }: CorpoSalvarChatApp): Promise<ChatApp> =>
   request<ChatApp>(BASE, { method: 'PUT', body: JSON.stringify({ setorIds, saudacao }) });
+
+// ── Chamar motorista (docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md F3) ──
+// Permissão `chat_app.chamar_motorista`. O backend abre a conversa da conta×setor e devolve SÓ o ticket.
+
+export interface SetorChamar {
+  id: number;
+  nome: string;
+}
+
+export interface ChamarMotoristaResposta {
+  ticketId: number;
+  /** `true` = a conversa daquela conta×setor já existia (nenhuma entrada nova no CMV). */
+  reutilizada: boolean;
+}
+
+export const listarSetoresChamar = (): Promise<{ setores: SetorChamar[] }> =>
+  request<{ setores: SetorChamar[] }>(`${BASE}/setores-chamar`);
+
+/** O corpo é EXATAMENTE `{ contaMotoristaId, setorId }`. */
+export const chamarMotorista = ({ contaMotoristaId, setorId }: { contaMotoristaId: number; setorId: number }) =>
+  request<ChamarMotoristaResposta>(`${BASE}/chamar`, {
+    method: 'POST',
+    body: JSON.stringify({ contaMotoristaId, setorId }),
+  });
+
+/** Códigos que só o "chamar" usa, ou que nele significam outra coisa que no PUT da config. */
+const MENSAGENS_CHAMAR: Record<string, string> = {
+  VALIDACAO: 'Escolha um setor e tente de novo.',
+  CHAT_INDISPONIVEL: 'O chat do app não está disponível para este motorista (conta inativa ou fora do grupo Movee).',
+  SETOR_NAO_PERMITIDO: 'Este setor não aparece mais no app. Feche, abra de novo e escolha outro.',
+  CMV_RECUSOU: 'O Chat Master Veloz recusou abrir a conversa. Tente de novo em instantes.',
+};
+
+/** Mesmo texto do app do motorista (`frontend_motorista/lib/chat-externo.ts`). */
+const OCUPADO = new Set(['CMV_OCUPADO', 'HUB_SEM_VAGA', 'CONVERSA_EM_ABERTURA']);
+export const textoOcupado = (s: number) => `Muitas conversas novas agora. Tente de novo em ${s} segundos.`;
+
+/**
+ * Falha do "chamar" → texto e quantos segundos segurar o botão (0 = não segura).
+ * Ocupado sem `Retry-After` legível espera 30 s, o mesmo padrão do app.
+ */
+export function erroChamar(e: unknown): { texto: string; esperaSeg: number } {
+  if (!(e instanceof ChatAppApiError)) return { texto: 'Não foi possível chamar o motorista. Tente de novo.', esperaSeg: 0 };
+  if (e.codigo && OCUPADO.has(e.codigo)) {
+    const s = e.retryAfter ?? 30;
+    return { texto: textoOcupado(s), esperaSeg: s };
+  }
+  if (e.codigo && MENSAGENS_CHAMAR[e.codigo]) return { texto: MENSAGENS_CHAMAR[e.codigo], esperaSeg: 0 };
+  return { texto: e.message, esperaSeg: 0 };
+}

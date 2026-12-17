@@ -59,6 +59,7 @@ import {
   useAlterarCnpjMotoristaDialog,
 } from '@/components/hub/alterar-cnpj-motorista-dialog';
 import { AtividadesMotoristaSection, useAtividadesMotorista } from '@/components/hub/atividades-motorista-section';
+import { ChamarMotorista } from '@/components/hub/chamar-motorista-dialog';
 import {
   buscarEntregoEnriquecimento,
   desvincularMotorista,
@@ -139,6 +140,8 @@ export default function MotoristaDetalhePage() {
   // distinta de `motoristas.editar`, seed 0044) — mesmo padrão de
   // `podeEditar` acima.
   const podeCredencial = permissoes.includes('motoristas.credencial');
+  // Chamar motorista pelo chat (PLANO-CHAMAR-MOTORISTA F3) — permissão própria, migration 0143.
+  const podeChamar = permissoes.includes('chat_app.chamar_motorista');
 
   const { detalhe, carregando, erro, refetch } = useMotoristaDetalhe(id);
 
@@ -528,10 +531,11 @@ export default function MotoristaDetalhePage() {
           </Card>
 
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
               <CardTitle as="h2" className="text-base">
                 Conta de acesso vinculada
               </CardTitle>
+              {podeChamar && <ChamarMotorista contaMotoristaId={detalhe.vinculo?.contaMotoristaId ?? null} />}
             </CardHeader>
             <CardContent className="flex flex-col gap-3 px-4">
               {detalhe.vinculo ? (

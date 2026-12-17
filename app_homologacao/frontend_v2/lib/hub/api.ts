@@ -62,8 +62,9 @@ export function mensagemPorCodigo(
   return `Erro ${status}. Tente novamente.`;
 }
 
-/** Constrói o erro a lançar quando a resposta não é `ok`. */
-export type ConstrutorDeFalha = (status: number, body: Record<string, unknown>) => Error;
+/** Constrói o erro a lançar quando a resposta não é `ok`. `headers` serve a quem
+ * precisa de cabeçalho da falha (ex.: `Retry-After` do 429 no chat-app). */
+export type ConstrutorDeFalha = (status: number, body: Record<string, unknown>, headers?: Headers) => Error;
 
 /**
  * Monta o `request<T>()` do módulo: `fetch` com os cookies httpOnly da sessão,
@@ -89,7 +90,7 @@ export function criarRequest(falha: ConstrutorDeFalha) {
     const body: unknown = await res.json().catch(() => ({}));
     const bodyObj = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     if (!res.ok) {
-      throw falha(res.status, bodyObj);
+      throw falha(res.status, bodyObj, res.headers);
     }
     return body as T;
   };
