@@ -130,7 +130,7 @@ test('o log nunca recebe token, sender nem corpo', async () => {
   for (const proibido of ['TOKEN-FALSO', '554199999999', 'Texto sintetico', CHAVE, fixture.eventoId]) {
     assert.ok(!todo.includes(proibido), `log vazou ${proibido}`);
   }
-  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave|refixar=falhou|troca fila=(\d+|-) origem=[a-z]+ reab=[01])$/.test(l)));
+  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave|refixar=(falhou|ok)|msg fila=(\d+|-) status=(open|pending|closed|-)|troca fila=(\d+|-) origem=[a-z]+ reab=[01])$/.test(l)));
 });
 
 // ---- V2: conversa por setor ----
@@ -254,4 +254,36 @@ test('troca: log só com palavras conhecidas (origem de fora vira "outra")', asy
   await enviar(com({ ...TROCA(6, '<script>'), chamadoId: 175924 }));
   assert.ok(logs.includes('[cmv-webhook] troca fila=6 origem=sistema reab=0'));
   assert.ok(logs.includes('[cmv-webhook] troca fila=6 origem=outra reab=0'));
+});
+
+// ---- 17/12: o motorista escreve no ticket encerrado e o CMV o reabre SEM setor, sem action_from_user ----
+const MSG = (extra) => ({ acao: 'from_internal', fromMe: false, mensagem: { body: 'oi', fromMe: false }, origemDoEvento: 'contato', ticketData: { status: 'pending' }, ...extra });
+
+test('mensagem do motorista num ticket sem setor (queueId nulo/ausente) re-fixa o setor da conversa', async () => {
+  for (const extra of [{ queueId: null }, { queueId: undefined }, { queueId: 0 }]) {
+    fixacoes = []; conversa = { contaId: 7, setorId: 9 }; rpcResp = 'registrado';
+    await enviar(com({ ...MSG(extra), chamadoId: 177080 }));
+    await esperar();
+    assert.deepEqual(fixacoes, [[177080, 9]], JSON.stringify(extra));
+    assert.ok(logs.includes('[cmv-webhook] msg fila=- status=pending') && logs.includes('[cmv-webhook] refixar=ok'));
+    logs = [];
+  }
+});
+
+test('mensagem NÃO re-fixa: ticket com setor (respeita transferência), em atendimento ou sem status, mensagem da equipe, ticket sem conversa, repetida', async () => {
+  const casos = [
+    [MSG({ queueId: 6 }), { contaId: 7, setorId: 9 }, 'registrado'],
+    [MSG({ queueId: '9' }), { contaId: 7, setorId: 9 }, 'registrado'],
+    [MSG({ fromMe: true, queueId: null }), { contaId: 7, setorId: 9 }, 'registrado'],
+    [MSG({ queueId: null }), null, 'registrado'],
+    [MSG({ queueId: null, ticketData: { status: 'open' } }), { contaId: 7, setorId: 9 }, 'registrado'],
+    [MSG({ queueId: null, ticketData: undefined }), { contaId: 7, setorId: 9 }, 'registrado'],
+    [MSG({ queueId: null }), { contaId: 7, setorId: 9 }, 'repetido'],
+  ];
+  for (const [ev, conv, resultado] of casos) {
+    fixacoes = []; conversa = conv; rpcResp = resultado;
+    await enviar(com({ ...ev, chamadoId: 177080 }));
+    await esperar();
+    assert.deepEqual(fixacoes, [], JSON.stringify([ev, conv, resultado]));
+  }
 });
