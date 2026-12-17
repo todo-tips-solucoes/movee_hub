@@ -56,7 +56,10 @@ function criarRouterWebhook({
   async function refixarSetor(ticketId, filaAtual) {
     try {
       const conv = await rpc('hub_chat_conversa_por_ticket', { p_ticket_id: ticketId });
-      if (conv && idPositivo(conv.setorId) && conv.setorId !== filaAtual) await cliente.fixarSetorTicket(ticketId, conv.setorId);
+      if (conv && idPositivo(conv.setorId) && conv.setorId !== filaAtual) {
+        await cliente.fixarSetorTicket(ticketId, conv.setorId);
+        log.info('[cmv-webhook] refixar=ok');
+      }
     } catch {
       log.warn('[cmv-webhook] refixar=falhou');
     }
@@ -93,7 +96,16 @@ function criarRouterWebhook({
       filaNova = idPositivo(j?.ticketData?.queueId);
       const flag = j?.ticketData?.reabertura === true || j?.reabertura === true;
       const trocaAutomatica = j?.acao === 'action_from_user' && filaNova !== null && ORIGENS_AUTOMATICAS.has(origem);
-      reabriu = chamadoId !== null && origem !== 'api' && (flag || trocaAutomatica);
+      // 17/12 (produção): o encerrado volta SEM setor quando o motorista escreve — a conexão do app não tem setor
+      // de entrada — e a volta não gerou action_from_user. A mensagem do cliente traz o setor do ticket no topo
+      // (`queueId`, Webhooks da Conexão): sem setor e em Aguardando, re-fixa. Ticket com setor é respeitado (transferência da equipe).
+      const msgSemSetor = j?.fromMe === false && !!m && typeof m === 'object' && j?.acao !== 'action_from_user'
+        && idPositivo(j?.queueId) === null && j?.ticketData?.status === 'pending'; // em atendimento: nunca mexe
+      reabriu = chamadoId !== null && origem !== 'api' && (flag || trocaAutomatica || msgSemSetor);
+      if (j?.fromMe === false && !!m && j?.acao !== 'action_from_user') { // prova do 17/12, sem dado pessoal
+        const st = ['open', 'pending', 'closed'].includes(j?.ticketData?.status) ? j.ticketData.status : '-';
+        log.info(`[cmv-webhook] msg fila=${idPositivo(j?.queueId) ?? '-'} status=${st}`);
+      }
       if (j?.acao === 'action_from_user') {
         log.info(`[cmv-webhook] troca fila=${filaNova ?? '-'} origem=${ORIGENS_LOG.has(origem) ? origem : 'outra'} reab=${flag ? 1 : 0}`);
       }
