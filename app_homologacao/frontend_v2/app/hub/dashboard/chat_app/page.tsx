@@ -21,8 +21,6 @@ import {
   type SaudeChat,
 } from '@/lib/hub/chat-app-api';
 
-const SAUDACAO_MAX = 1000;
-
 const dataHora = (iso: string | null): string =>
   iso
     ? new Intl.DateTimeFormat('pt-BR', {
@@ -43,18 +41,16 @@ const CARTOES: { rotulo: string; valor: (s: SaudeChat) => string }[] = [
 ];
 
 export default function ChatAppPage() {
-  const saudacaoId = useId();
+  const baseId = useId();
   const [dados, setDados] = useState<ChatApp | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [marcados, setMarcados] = useState<Set<number>>(new Set());
-  const [saudacao, setSaudacao] = useState('');
 
   const aplicar = useCallback((d: ChatApp) => {
     setDados(d);
     setMarcados(new Set(d.setores.filter((s) => s.noApp).map((s) => s.id)));
-    setSaudacao(d.saudacao);
   }, []);
 
   const buscar = useCallback(async () => {
@@ -74,20 +70,19 @@ export default function ChatAppPage() {
     void buscar();
   }, [buscar]);
 
-  const saudacaoValida = saudacao.trim().length >= 1 && saudacao.trim().length <= SAUDACAO_MAX;
   const mudou = useMemo(() => {
     if (!dados) return false;
     const antes = dados.setores.filter((s) => s.noApp).map((s) => s.id);
-    return antes.length !== marcados.size || antes.some((id) => !marcados.has(id)) || saudacao.trim() !== dados.saudacao.trim();
-  }, [dados, marcados, saudacao]);
-  const podeSalvar = !!dados?.cmvDisponivel && mudou && saudacaoValida && !salvando;
+    return antes.length !== marcados.size || antes.some((id) => !marcados.has(id));
+  }, [dados, marcados]);
+  const podeSalvar = !!dados?.cmvDisponivel && mudou && !salvando;
 
   async function salvar() {
     if (!dados) return;
     setSalvando(true);
     try {
       const ordem = dados.setores.map((s) => s.id).filter((id) => marcados.has(id));
-      aplicar(await salvarChatApp({ setorIds: ordem, saudacao: saudacao.trim() }));
+      aplicar(await salvarChatApp({ setorIds: ordem }));
       toast.success(TEXTO_SALVO);
     } catch (e) {
       toast.error(e instanceof ChatAppApiError ? e.message : 'Não foi possível salvar. Tente novamente.');
@@ -136,7 +131,7 @@ export default function ChatAppPage() {
               <ul className="divide-y rounded-lg border">
                 {dados.setores.map((s) => {
                   const rotulo = s.nome ?? `Setor removido do Chat Master Veloz (id ${s.id})`;
-                  const nomeId = `${saudacaoId}-setor-${s.id}`;
+                  const nomeId = `${baseId}-setor-${s.id}`;
                   return (
                     <li key={s.id} className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
                       <span id={nomeId} className={s.nome ? 'text-sm' : 'text-sm text-muted-foreground'}>{rotulo}</span>
@@ -160,22 +155,6 @@ export default function ChatAppPage() {
           </section>
 
           <section className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <label htmlFor={saudacaoId} className="text-sm font-medium">Saudação ao abrir a conversa</label>
-              <span className="text-xs text-muted-foreground">{saudacao.length}/{SAUDACAO_MAX}</span>
-            </div>
-            <textarea
-              id={saudacaoId}
-              value={saudacao}
-              maxLength={SAUDACAO_MAX}
-              rows={4}
-              required
-              aria-invalid={!saudacaoValida}
-              disabled={salvando}
-              onChange={(e) => setSaudacao(e.target.value)}
-              className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 aria-invalid:border-destructive dark:bg-input/30"
-            />
-            {!saudacaoValida && <p className="text-sm text-destructive">Escreva a saudação (de 1 a {SAUDACAO_MAX} caracteres).</p>}
             <div>
               <Button className="min-h-11 sm:min-h-8" disabled={!podeSalvar} onClick={() => void salvar()}>
                 {salvando ? 'Salvando...' : 'Salvar'}

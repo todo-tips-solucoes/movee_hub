@@ -4,7 +4,7 @@
 # Stack EFEMERO (hub-test-*), aplica TODAS as migrations e exercita as RPCs como o PostgREST as chamaria
 # (SET ROLE authenticated + claims). Stub nao ve gatilho: tudo aqui e Postgres de verdade. Nao toca producao.
 #
-# 0138 (conversa por setor): ver o bloco "0138" no fim — unique, lock (corrida real, 8 sessoes), elegibilidade, RLS sem
+# 0138 (conversa por setor; desde a 0144, UMA por conta — prova propria em hub-chat-contato-unico-db.sh): ver o bloco "0138" no fim — unique, lock (corrida real, 8 sessoes), elegibilidade, RLS sem
 # grant, hash so ao dono, webhook por chamadoId (nao lidas, cooldown por conversa, fallback por telefone), allowlist do link.
 # Cobre: idempotencia da 0136 · fila de contatos (gatilhos, carga, reivindicar, lease, registrar, backoff, erro) ·
 # CPF so com a claim do worker · webhook (claim, dedupe, push, cooldown, ambiguo, sem vinculo) · config de setores.
@@ -142,6 +142,8 @@ A=91000000000001; B=91000000000002; C=91000000000003; D=91000000000004; E=910000
 psql_t -q -f - < "$HUB_DIR/migrations/0136_chat_motorista.sql" >"$TMP/reapply.log" 2>&1
 psql_t -q -f - < "$HUB_DIR/migrations/0138_chat_motorista_conversa_por_setor.sql" >>"$TMP/reapply.log" 2>&1
 psql_t -q -f - < "$HUB_DIR/migrations/0143_chat_chamar_motorista.sql" >>"$TMP/reapply.log" 2>&1
+# 0144 (contato unico) recria os corpos por CONTA: sem ela, a reaplicacao acima deixaria os da 0143 vivos
+psql_t -q -1 -f - < "$HUB_DIR/migrations/0144_chat_contato_unico.sql" >>"$TMP/reapply.log" 2>&1
 check "idempotencia: 0136, 0138 e 0143 aplicadas de novo, em ordem, sem erro" "$(grep -c 'ERROR' "$TMP/reapply.log")" "0"
 check "idempotencia: SchemaMigration tem 1 linha da 0143" "$(own "SELECT count(*) FROM \"SchemaMigration\" WHERE nome LIKE '0143%'")" "1"
 check "idempotencia: SchemaMigration tem 1 linha da 0138" "$(own "SELECT count(*) FROM \"SchemaMigration\" WHERE nome LIKE '0138%'")" "1"
@@ -285,12 +287,13 @@ check "alerta_registrar: motivo invalido -> VALIDACAO" "$(tok "$(wk "SELECT hub_
 
 # ============================ 2.4.6 config ============================
 check "config: operador sem permissao -> 42501 (ler e salvar)" "$(tok "$(as "$OPR" 'SELECT hub_chat_app_config();')")|$(tok "$(as "$OPR" "SELECT hub_chat_app_config_salvar(ARRAY[3], 'oi');")")" "PERMISSAO_NEGADA|PERMISSAO_NEGADA"
-for caso in "ARRAY[3,3]|'oi'" "ARRAY[-1]|'oi'" "ARRAY[0]|'oi'" "(SELECT array_agg(g) FROM generate_series(1,51) g)|'oi'" "ARRAY[3]|''" "ARRAY[3]|'   '" "ARRAY[3]|repeat('a',1001)" "NULL|'oi'" "ARRAY[3]|NULL"; do
+for caso in "ARRAY[3,3]|'oi'" "ARRAY[-1]|'oi'" "ARRAY[0]|'oi'" "(SELECT array_agg(g) FROM generate_series(1,51) g)|'oi'" "ARRAY[3]|''" "ARRAY[3]|'   '" "ARRAY[3]|repeat('a',1001)" "NULL|'oi'"; do
   check "config: invalido ($(printf '%s' "${caso%%|*}" | cut -c1-24) / $(printf '%s' "${caso##*|}" | cut -c1-14)) -> VALIDACAO" "$(tok "$(as "$ADM" "SELECT hub_chat_app_config_salvar(${caso%%|*}, ${caso##*|});")")" "VALIDACAO"
 done
 check "config: nada gravado pelas invalidas" "$(own "SELECT cardinality(setor_ids)||'|'||coalesce(saudacao,'-') FROM \"ChatAppConfig\"")" "0|-"
-check "config: salvar devolve antes/depois" "$(as "$ADM" "SELECT hub_chat_app_config_salvar(ARRAY[3,16], '  Ola, motorista  ');" | jq -c '[.antes.setorIds,.depois.setorIds,.depois.saudacao]')" '[[],[3,16],"Ola, motorista"]'
+check "config: salvar devolve antes/depois" "$(as "$ADM" "SELECT hub_chat_app_config_salvar(ARRAY[3,16], '  Ola, motorista  ');" | jq -c '[.antes.setorIds,.depois.setorIds]')" '[[],[3,16]]'
 check "config: ler devolve o gravado com gravado_em e gravado_por" "$(as "$ADM" 'SELECT hub_chat_app_config();' | jq -c '[.setorIds,.saudacao,(.gravadoEm!=null)]')|$(own "SELECT gravado_por IS NOT NULL FROM \"ChatAppConfig\"")" '[[3,16],"Ola, motorista",true]|t'
+check "config (0144): saudacao NULL mantem a gravada (o campo saiu da tela do hub)" "$(tok "$(as "$ADM" "SELECT hub_chat_app_config_salvar(ARRAY[16], NULL);")")|$(as "$ADM" 'SELECT hub_chat_app_config();' | jq -c '[.setorIds,.saudacao]')" '|[[16],"Ola, motorista"]'
 check "config: 50 ids e 1000 chars passam (limites inclusivos)" "$(tok "$(as "$ADM" "SELECT hub_chat_app_config_salvar((SELECT array_agg(g) FROM generate_series(1,50) g), repeat('a',1000));")")" ""
 check "RBAC: modulo chat_app existe, so admin_entidade tem a permissao, ModuloEntidade nao semeado pela migration" "$(own "SELECT (SELECT count(*) FROM \"Modulo\" WHERE codigo='chat_app')||'|'||(SELECT string_agg(p.nome,',') FROM \"PapelPermissao\" pp JOIN \"Papel\" p ON p.id=pp.papel_id JOIN \"Permissao\" pe ON pe.id=pp.permissao_id WHERE pe.codigo='chat_app.configurar')||'|'||(SELECT count(*) FROM \"ModuloEntidade\" me JOIN \"Modulo\" m ON m.id=me.modulo_id WHERE m.codigo='chat_app' AND me.empresa_id<>9101)")" "1|admin_entidade|0"
 check "GRANT: EXECUTE so nas 8 funcoes do contrato; enfileirar e carga_inicial sem GRANT; PUBLIC sem nada" "$(own "SELECT count(*) FILTER (WHERE has_function_privilege('authenticated', p.oid, 'EXECUTE'))||'|'||count(*) FILTER (WHERE has_function_privilege('public', p.oid, 'EXECUTE')) FROM pg_proc p WHERE p.proname IN ('hub_cmv_contato_enfileirar','hub_cmv_contato_reivindicar','hub_cmv_contato_registrar','hub_cmv_contato_carga_inicial','hub_cmv_saude','hub_cmv_alerta_registrar','hub_cmv_expurgar','hub_cmv_webhook_registrar','hub_chat_app_config','hub_chat_app_config_salvar')")" "8|0"
@@ -299,6 +302,7 @@ check "GRANT: EXECUTE so nas 8 funcoes do contrato; enfileirar e carga_inicial s
 MOTC='{"motorista_cnpj":"91000000000003","escopo":[]}'   # C: empresa 9102, fora do grupo Movee
 MOTE='{"motorista_cnpj":"91000000000005","escopo":[]}'   # E: conta inativa
 MOTF='{"motorista_cnpj":"91000000000006","escopo":[]}'   # F: elegivel (9101)
+MOTD='{"motorista_cnpj":"91000000000004","escopo":[]}'   # D: elegivel (9101, sem telefone) — 2a conversa (0144: uma por conta)
 H1='a1b2c3d4e5f60718293a4b5c6d7e8f90'; H2='b2c3d4e5f60718293a4b5c6d7e8f90a1'
 mot() { as "$MOT" "$1"; }
 conv() { own "SELECT $1 FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$(cid $2) AND setor_id=$3"; }
@@ -326,38 +330,41 @@ check "abrir: setor NULL -> SETOR_NAO_PERMITIDO" "$(tok "$(mot 'SELECT hub_chat_
 R1="$(mot 'SELECT hub_chat_conversa_abrir(6);')"
 check "abrir: 1a vez -> reservada, com nome e CPF DA PROPRIA conta; SEM telefone (0143/R1: entrada sem telefone)" "$(printf '%s' "$R1" | jq -c '[.estado,.nome,has("telefone"),.cpf]')" '["reservada","Ana Teste Nova",false,"52998224725"]'
 check "abrir: 2a vez durante a reserva -> ocupada (sem 2a abertura)" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -r .estado)" "ocupada"
-check "abrir: outro setor da mesma conta e independente -> reservada" "$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado)" "reservada"
-own "UPDATE \"ChatMotoristaConversa\" SET reservado_ate = now() - interval '1 second' WHERE setor_id=9" >/dev/null
-check "abrir: reserva EXPIRADA e retomada por nova requisicao -> reservada" "$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado)" "reservada"
+# 0144: UMA conversa por conta — outro setor da mesma conta disputa a MESMA reserva
+check "abrir: outro setor da mesma conta durante a reserva -> ocupada (0144: reserva por conta)" "$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -r .estado)" "ocupada"
+own "UPDATE \"ChatMotoristaConversa\" SET reservado_ate = now() - interval '1 second' WHERE conta_motorista_id=$(cid $A)" >/dev/null
+check "abrir: reserva EXPIRADA e retomada por nova requisicao -> reservada" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -r .estado)" "reservada"
 check "registrar: h fora do formato -> CHECK" "$(tok "$(mot "SELECT hub_chat_conversa_registrar(6, '8', 'curto', 175887);")")" 'violates check constraint "chatmotoristaconversa_canal_h_chk"'
-check "registrar: sem reserva do setor -> RESERVA_PERDIDA" "$(tok "$(mot "SELECT hub_chat_conversa_registrar(7, '8', '$H1', 1);")")" "RESERVA_PERDIDA"
+check "registrar: conta sem reserva -> RESERVA_PERDIDA" "$(tok "$(as "$MOTF" "SELECT hub_chat_conversa_registrar(7, '8', '$H1', 1);")")" "RESERVA_PERDIDA"
 mot "SELECT hub_chat_conversa_registrar(6, '8', '$H1', 175887);" >/dev/null
 check "registrar: grava canal e ticket e fecha a reserva" "$(conv "canal_h||'|'||ticket_id||'|'||(reservado_ate IS NULL)::text" $A 6)" "$H1|175887|true"
 check "registrar: de novo (reserva ja fechada) -> RESERVA_PERDIDA" "$(tok "$(mot "SELECT hub_chat_conversa_registrar(6, '8', '$H2', 175899);")")" "RESERVA_PERDIDA"
-check "registrar: mesmo ticket em OUTRO setor -> indice unico (duplicate key)" "$(mot "SELECT hub_chat_conversa_registrar(9, '8', '$H2', 175887);" | grep -c 'duplicate key')" "1"
+as "$MOTF" 'SELECT hub_chat_conversa_abrir(9);' >/dev/null
+check "registrar: mesmo ticket em OUTRA conta -> indice unico (duplicate key)" "$(as "$MOTF" "SELECT hub_chat_conversa_registrar(9, '8', '$H2', 175887);" | grep -c 'duplicate key')" "1"
+as "$MOTF" 'SELECT hub_chat_conversa_liberar(9);' >/dev/null
 check "abrir: conversa pronta devolve c e h, sem tocar no CMV" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -c '[.estado,.c,.h]')" "[\"pronta\",\"8\",\"$H1\"]"
 mot "SELECT hub_chat_conversa_liberar(9);" >/dev/null
 check "liberar: apaga so a reserva pendente (a pronta do setor 6 fica)" "$(own "SELECT count(*) FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$(cid $A)")" "1"
 mot "SELECT hub_chat_conversa_liberar(6);" >/dev/null
 check "liberar: NAO apaga conversa pronta" "$(conv 'canal_h' $A 6)" "$H1"
-check "UNIQUE(conta, setor): INSERT duplicado direto -> duplicate key" "$(own "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id) VALUES ($(cid $A), 6)" 2>&1 | grep -c 'duplicate key')" "1"
+check "UNIQUE(conta) ativa (0144): INSERT duplicado direto -> duplicate key" "$(own "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id) VALUES ($(cid $A), 6)" 2>&1 | grep -c 'duplicate key')" "1"
 check "CHECK: conversa pela metade (c sem h) recusada" "$(own "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id, canal_c) VALUES ($(cid $A), 11, '8')" 2>&1 | grep -c 'chatmotoristaconversa_pronta_chk')" "1"
 check "CHECK: ticket sem canal recusado" "$(own "INSERT INTO \"ChatMotoristaConversa\" (conta_motorista_id, setor_id, ticket_id) VALUES ($(cid $A), 11, 999)" 2>&1 | grep -c 'chatmotoristaconversa_pronta_chk')" "1"
 
 # --- fixacao pendente (item 2): canal gravado SEM ticket; abrir devolve fixar=true ate _fixado ---
 check "abrir pronta ainda nao fixada -> fixar=true" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -c .fixar)" "true"
-check "fixado: sem canal no setor -> RESERVA_PERDIDA" "$(tok "$(mot 'SELECT hub_chat_conversa_fixado(7, 1);')")" "RESERVA_PERDIDA"
+check "fixado: conta sem canal -> RESERVA_PERDIDA" "$(tok "$(as "$MOTF" 'SELECT hub_chat_conversa_fixado(7, 1);')")" "RESERVA_PERDIDA"
 mot "SELECT hub_chat_conversa_fixado(6, 175887);" >/dev/null
 check "fixado: grava setor_fixado e o abrir seguinte devolve fixar=false" "$(conv 'setor_fixado::text' $A 6)|$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -c .fixar)" "true|false"
-mot "SELECT hub_chat_conversa_abrir(9);" >/dev/null
-mot "SELECT hub_chat_conversa_registrar(9, '8', '$H2', NULL);" >/dev/null
-check "registrar sem ticket: canal gravado (nao se perde), ticket NULL, fixar=true no abrir" "$(conv "canal_h||'|'||(ticket_id IS NULL)::text" $A 9)|$(mot 'SELECT hub_chat_conversa_abrir(9);' | jq -c '[.estado,.fixar]')" "$H2|true|[\"pronta\",true]"
-own "DELETE FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$(cid $A) AND setor_id=9" >/dev/null
+as "$MOTD" "SELECT hub_chat_conversa_abrir(9);" >/dev/null   # 0144: o 2o canal e de OUTRA conta (D)
+as "$MOTD" "SELECT hub_chat_conversa_registrar(9, '8', '$H2', NULL);" >/dev/null
+check "registrar sem ticket: canal gravado (nao se perde), ticket NULL, fixar=true no abrir" "$(conv "canal_h||'|'||(ticket_id IS NULL)::text" $D 9)|$(as "$MOTD" 'SELECT hub_chat_conversa_abrir(9);' | jq -c '[.estado,.fixar]')" "$H2|true|[\"pronta\",true]"
+own "DELETE FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$(cid $D)" >/dev/null
 
 # --- setor retirado da config (item 3): so a CRIACAO exige setor configurado ---
 own "UPDATE \"ChatAppConfig\" SET setor_ids = ARRAY[9] WHERE id = 1" >/dev/null
 check "setor retirado: conversa JA existente (6) segue abrindo" "$(mot 'SELECT hub_chat_conversa_abrir(6);' | jq -r .estado)" "pronta"
-check "setor retirado: setor sem conversa -> SETOR_NAO_PERMITIDO (criacao exige config)" "$(tok "$(mot 'SELECT hub_chat_conversa_abrir(7);')")" "SETOR_NAO_PERMITIDO"
+check "setor retirado: trocar para setor fora da config -> SETOR_NAO_PERMITIDO (criar/trocar exige config)" "$(tok "$(mot 'SELECT hub_chat_conversa_abrir(7);')")" "SETOR_NAO_PERMITIDO"
 check "setor retirado: setores lista so os configurados" "$(mot 'SELECT hub_chat_motorista_setores();' | jq -c .setorIds)" "[9]"
 own "UPDATE \"ChatAppConfig\" SET setor_ids = ARRAY[6,9] WHERE id = 1" >/dev/null
 
@@ -377,8 +384,9 @@ check "GRANT: 6 RPCs novas + webhook com EXECUTE a authenticated; elegivel inter
 
 # --- webhook por chamadoId ---
 own "UPDATE \"ContaMotoristaCmv\" SET ultimo_push_em = NULL" >/dev/null
-mot "SELECT hub_chat_conversa_abrir(9);" >/dev/null   # A x 9: reserva nova
-mot "SELECT hub_chat_conversa_registrar(9, '8', '$H2', 175888);" >/dev/null
+as "$MOTD" "SELECT hub_chat_conversa_abrir(9);" >/dev/null   # 0144: a 2a conversa e da conta D (setor 9)
+as "$MOTD" "SELECT hub_chat_conversa_registrar(9, '8', '$H2', 175888);" >/dev/null
+last_b() { own "SELECT titulo||'|'||link FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$D' ORDER BY id DESC LIMIT 1"; }
 SET_NOMES='{"6":"Financeiro","99":"Outro"}'
 NT0="$(own "SELECT count(*) FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A'")"
 last_n() { own "SELECT titulo||'|'||link FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A' ORDER BY id DESC LIMIT 1"; }
@@ -387,13 +395,13 @@ check "webhook por ticket: conversa conhecida -> push, SEM depender de telefone"
 check "webhook por ticket: titulo '<Setor> respondeu' e link /chat?setor=6" "$(last_n)" "Financeiro respondeu|/chat?setor=6"
 check "webhook por ticket: nao_lidas=1 e ultimo_evento_em carimbado" "$(conv "nao_lidas||'|'||(ultimo_evento_em IS NOT NULL)::text" $A 6)" "1|true"
 check "webhook por ticket: 2a resposta em < 2 min -> cooldown, mas CONTA a nao lida" "$(wh "SELECT hub_cmv_webhook_registrar('evc-2', ARRAY[]::text[], true, 175887, '$SET_NOMES'::jsonb);")|$(conv 'nao_lidas' $A 6)" "cooldown|2"
-check "webhook por ticket: cooldown e POR CONVERSA (setor 9 dispara) e setor sem nome no mapa -> titulo generico" "$(wh "SELECT hub_cmv_webhook_registrar('evc-3', ARRAY[]::text[], true, 175888, '$SET_NOMES'::jsonb);")|$(last_n)" "push|Nova resposta no chat|/chat?setor=9"
-check "webhook por ticket: mesmo eventoId -> repetido e NAO conta de novo" "$(wh "SELECT hub_cmv_webhook_registrar('evc-3', ARRAY[]::text[], true, 175888, NULL);")|$(conv 'nao_lidas' $A 9)" "repetido|1"
+check "webhook por ticket: cooldown e POR CONVERSA (D, setor 9, dispara) e setor sem nome no mapa -> titulo generico" "$(wh "SELECT hub_cmv_webhook_registrar('evc-3', ARRAY[]::text[], true, 175888, '$SET_NOMES'::jsonb);")|$(last_b)" "push|Nova resposta no chat|/chat?setor=9"
+check "webhook por ticket: mesmo eventoId -> repetido e NAO conta de novo" "$(wh "SELECT hub_cmv_webhook_registrar('evc-3', ARRAY[]::text[], true, 175888, NULL);")|$(conv 'nao_lidas' $D 9)" "repetido|1"
 check "webhook por ticket: p_push=false -> registrado e nao_lidas intacta" "$(wh "SELECT hub_cmv_webhook_registrar('evc-4', ARRAY[]::text[], false, 175887, NULL);")|$(conv 'nao_lidas' $A 6)" "registrado|2"
 check "webhook por ticket: p_setores que nao e objeto -> titulo generico (sem erro)" "$(own "UPDATE \"ChatMotoristaConversa\" SET ultimo_push_em=NULL WHERE setor_id=6" >/dev/null; wh "SELECT hub_cmv_webhook_registrar('evc-5', ARRAY[]::text[], true, 175887, '[1,2]'::jsonb);")|$(last_n)" "push|Nova resposta no chat|/chat?setor=6"
 check "webhook por ticket: nome do setor com > 40 chars e truncado (titulo <= 60)" "$(own "UPDATE \"ChatMotoristaConversa\" SET ultimo_push_em=NULL WHERE setor_id=6" >/dev/null; wh "SELECT hub_cmv_webhook_registrar('evc-6', ARRAY[]::text[], true, 175887, jsonb_build_object('6', repeat('Z', 200)));" >/dev/null; own "SELECT char_length(titulo) FROM \"NotificacaoMotorista\" WHERE cnpj_prestador='$A' ORDER BY id DESC LIMIT 1")" "50"
-check "setores do motorista: nao lidas por setor" "$(mot 'SELECT hub_chat_motorista_setores();' | jq -c .naoLidas)" '{"6":4,"9":1}'
-check "abrir conversa pronta ZERA as nao lidas so daquele setor" "$(mot 'SELECT hub_chat_conversa_abrir(6);' >/dev/null; mot 'SELECT hub_chat_motorista_setores();' | jq -c .naoLidas)" '{"9":1}'
+check "setores do motorista: nao lidas so do setor atual da conversa (0144)" "$(mot 'SELECT hub_chat_motorista_setores();' | jq -c .naoLidas)" '{"6":4}'
+check "abrir conversa pronta ZERA as nao lidas" "$(mot 'SELECT hub_chat_conversa_abrir(6);' >/dev/null; mot 'SELECT hub_chat_motorista_setores();' | jq -c .naoLidas)" '{}'
 own "UPDATE \"ContaMotoristaCmv\" SET ultimo_push_em = NULL" >/dev/null
 check "fallback por telefone (ticket sem conversa): push com titulo e link antigos" "$(wh "SELECT hub_cmv_webhook_registrar('evc-7', ARRAY['5541999990011'], true, 999999, '$SET_NOMES'::jsonb);")|$(last_n)" "push|Nova resposta no chat|/chat"
 check "ticket sem conversa e sem telefone -> sem_vinculo" "$(wh "SELECT hub_cmv_webhook_registrar('evc-8', ARRAY[]::text[], true, 999999, NULL);")" "sem_vinculo"
@@ -446,6 +454,7 @@ wait
 check "lock: equipe x motorista simultaneos -> 1 reservada + 1 ocupada (uma entrada no CMV)" "$(cat "$TMP"/eqcorr.* | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}')" "ocupada=1 reservada=1 "
 
 # --- ciclo da equipe: reservar -> registrar -> fixado -> encerrado; nao_lidas intacto ---
+eq "$OPR" "SELECT hub_chat_equipe_conversa_liberar($GC, 9);" >/dev/null   # 0144: solta a reserva da corrida (uma conversa por conta)
 R43="$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);")"
 check "equipe abrir: reservada com nome e CPF, sem telefone" "$(printf '%s' "$R43" | jq -c '[.estado,(.nome|type),has("telefone")]')" '["reservada","string",false]'
 eq "$OPR" "SELECT hub_chat_equipe_conversa_registrar($GC, 6, '8', '$H3', NULL);" >/dev/null
@@ -463,23 +472,19 @@ as "$MOTG" 'SELECT hub_chat_conversa_abrir(6);' >/dev/null
 check "nao_lidas: o MOTORISTA abrindo zera (invólucro do app sem regressao)" "$(conv 'nao_lidas' $G 6)" "0"
 check "invólucro do app devolve o mesmo canal (c,h) que a equipe registrou" "$(as "$MOTG" 'SELECT hub_chat_conversa_abrir(6);' | jq -c '[.estado,.h]')" "[\"pronta\",\"$H3\"]"
 
-# --- R2: janela de re-tentativa do encerramento ---
-# a reserva viva da corrida acima (G x 9) e expirada a mao para a equipe retomar
-own "UPDATE \"ChatMotoristaConversa\" SET reservado_ate = now() - interval '1 second' WHERE conta_motorista_id=$GC AND setor_id=9" >/dev/null
-eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" >/dev/null
-as "$MOTG" "SELECT hub_chat_conversa_registrar(9, '8', '$H4', NULL);" >/dev/null
-own "UPDATE \"ChatMotoristaConversa\" SET encerrar_ate = now() - interval '1 second' WHERE conta_motorista_id=$GC AND setor_id=9" >/dev/null
-check "R2: passada a janela, encerrar=false (nao fecha conversa em que o motorista ja pode ter escrito)" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" | jq -c .encerrar)" "false"
+# --- R2: janela de re-tentativa do encerramento (0144: na conversa unica da conta G, setor 6) ---
+own "UPDATE \"ChatMotoristaConversa\" SET encerrar_ate = now() - interval '1 second' WHERE conta_motorista_id=$GC" >/dev/null
+check "R2: passada a janela, encerrar=false (nao fecha conversa em que o motorista ja pode ter escrito)" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);" | jq -c .encerrar)" "false"
 
 # --- Achado: descartar canal que o CMV nao conhece ---
-check "descartar com h de OUTRO canal -> nada apagado" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_descartar($GC, 9, '$H3');" >/dev/null; conv 'count(*)' $G 9)" "1"
-as "$MOTG" "SELECT hub_chat_conversa_descartar(9, '$H4');" >/dev/null
-check "descartar (app) com o h certo -> linha some e o proximo abrir reserva de novo" "$(conv 'count(*)' $G 9)|$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" | jq -r .estado)" "0|reservada"
-eq "$OPR" "SELECT hub_chat_equipe_conversa_liberar($GC, 9);" >/dev/null
-check "liberar (equipe): apaga so a reserva" "$(conv 'count(*)' $G 9)|$(conv 'count(*)' $G 6)" "0|1"
 own "UPDATE \"ChatMotoristaConversa\" SET validado_em = NULL WHERE conta_motorista_id=$GC AND setor_id=6" >/dev/null
 check "validado: linha antiga (validado_em NULL) devolve validadoEm null; marcar validado carimba" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 6);" | jq -c .validadoEm)|$(as "$MOTG" "SELECT hub_chat_conversa_marcar(6, 'validado');" >/dev/null; conv "(validado_em IS NOT NULL)::text" $G 6)" "null|true"
 check "motorista nao alcanca conversa de outra conta pelos invólucros (descartar com h alheio nao apaga)" "$(mot "SELECT hub_chat_conversa_descartar(6, '$H3');" >/dev/null; conv 'count(*)' $G 6)" "1"
+check "descartar com h de OUTRO canal -> nada apagado" "$(eq "$OPR" "SELECT hub_chat_equipe_conversa_descartar($GC, 6, '$H4');" >/dev/null; conv 'count(*)' $G 6)" "1"
+as "$MOTG" "SELECT hub_chat_conversa_descartar(6, '$H3');" >/dev/null
+check "descartar (app) com o h certo -> linha some e o proximo abrir reserva de novo" "$(conv 'count(*)' $G 6)|$(eq "$OPR" "SELECT hub_chat_equipe_conversa_abrir($GC, 9);" | jq -r .estado)" "0|reservada"
+eq "$OPR" "SELECT hub_chat_equipe_conversa_liberar($GC, 9);" >/dev/null
+check "liberar (equipe): apaga a reserva sem canal" "$(own "SELECT count(*) FROM \"ChatMotoristaConversa\" WHERE conta_motorista_id=$GC")" "0"
 
 echo "===================================================================="
 echo "CHAT-MOTORISTA-DB${CHAT_NEG:+ (controle negativo: $CHAT_NEG)}: PASS=$passes FAIL=$fails"

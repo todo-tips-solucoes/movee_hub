@@ -2,7 +2,7 @@
 /** lib/chat-conversa-abrir.js — node --test tests/hub-chat-conversa-abrir-unit.test.js */
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { abrirConversa, criarTetoEntradas, ErroAbertura, REVALIDAR_APOS_MS } = require('../lib/chat-conversa-abrir');
+const { abrirConversa, decidirTroca, criarTetoEntradas, ErroAbertura, REVALIDAR_APOS_MS } = require('../lib/chat-conversa-abrir');
 const { CmvErro } = require('../lib/cmv-client');
 
 const H = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -10,26 +10,27 @@ const H2 = 'ffffffffffffffffffffffffffffffff';
 const AGORA = Date.parse('2026-12-16T20:00:00Z');
 const erroRpc = (token) => Object.assign(new Error('rpc'), { body: JSON.stringify({ message: token }) });
 
-// Porta falsa: a MESMA máquina de estados das RPCs da 0143 (uma conversa conta×setor).
+// Porta falsa: a MESMA máquina de estados das RPCs da 0144 (UMA conversa por conta; reserva por conta também na troca).
 let linha; let ops; let cmv; let logs; let canais;
-function porta() {
+function porta(setorPedido = 6) {
   return {
     abrir: async () => {
       ops.push('abrir');
+      if (linha?.reservaViva || (linha && !linha.h && linha.reservada)) return { estado: 'ocupada' };
       if (linha?.h) {
-        return { estado: 'pronta', c: linha.c, h: linha.h, ticketId: linha.t ?? null, fixar: !linha.fixado, encerrar: !!linha.encerrar, validadoEm: linha.validadoEm ?? null };
+        if (!linha.fixado || linha.setor !== setorPedido) linha.reservaViva = true;
+        return { estado: 'pronta', c: linha.c, h: linha.h, ticketId: linha.t ?? null, setorAtualId: linha.setor, fixar: !linha.fixado, encerrar: !!linha.encerrar, validadoEm: linha.validadoEm ?? null };
       }
-      if (linha?.reservada) return { estado: 'ocupada' };
-      linha = { reservada: true };
+      linha = { reservada: true, setor: setorPedido };
       return { estado: 'reservada', nome: 'Ana Teste', cpf: '12345678909' };
     },
     registrar: async ({ c, h }) => {
       ops.push('registrar');
       if (linha?.h || !linha) throw erroRpc('RESERVA_PERDIDA');
-      linha = { c, h, t: null, encerrar: true, validadoEm: new Date(AGORA).toISOString() };
+      linha = { c, h, t: null, setor: linha.setor, encerrar: true, validadoEm: new Date(AGORA).toISOString() };
     },
-    fixado: async (t) => { ops.push(['fixado', t]); Object.assign(linha, { t, fixado: true, validadoEm: new Date(AGORA).toISOString() }); },
-    liberar: async () => { ops.push('liberar'); if (linha && !linha.h) linha = null; },
+    fixado: async (t, s) => { ops.push(['fixado', t, s]); Object.assign(linha, { t, setor: s, fixado: true, reservaViva: false, validadoEm: new Date(AGORA).toISOString() }); },
+    liberar: async () => { ops.push('liberar'); if (linha && !linha.h) linha = null; else if (linha) linha.reservaViva = false; },
     marcar: async (acao) => {
       ops.push(['marcar', acao]);
       Object.assign(linha, acao === 'encerrado' ? { encerrar: false } : { validadoEm: new Date(AGORA).toISOString() });
@@ -40,27 +41,28 @@ function porta() {
 const cliente = {
   abrirConversaCanal: async (a) => { cmv.push(['abrir', a]); if (cmv.erroAbrir) throw cmv.erroAbrir; return { c: '8', h: canais.shift() }; },
   lerConfigCanal: async (c, h) => { cmv.push(['ler', h]); if (cmv.erroLer) throw cmv.erroLer; return cmv.mortos.has(h) ? null : { ticketId: cmv.ticket }; },
-  fixarSetorTicket: async (t, s) => { cmv.push(['fixar', t, s]); },
+  lerTicket: async (t) => { cmv.push(['lerTicket', t]); if (cmv.erroTicket) throw cmv.erroTicket; return cmv.estado; },
+  fixarSetorTicket: async (t, s, nota) => { cmv.push(nota === undefined ? ['fixar', t, s] : ['fixar', t, s, nota]); },
   encerrarTicket: async (t) => { cmv.push(['encerrar', t]); if (cmv.erroEncerrar) throw cmv.erroEncerrar; },
 };
 const log = { info: (m) => logs.push(String(m)), warn: (m) => logs.push(String(m)) };
 const abrir = (extra = {}) => abrirConversa({
-  porta: porta(), cliente, setorId: 6, dormir: async () => {}, agora: () => AGORA, log, ...extra,
+  porta: porta(extra.setorId ?? 6), cliente, setorId: 6, dormir: async () => {}, agora: () => AGORA, log, ...extra,
 });
 const soCmv = () => cmv.map((x) => x[0]);
 
 beforeEach(() => {
   linha = null; ops = []; logs = []; canais = [H, H2];
-  cmv = []; cmv.mortos = new Set(); cmv.ticket = 175887;
+  cmv = []; cmv.mortos = new Set(); cmv.ticket = 175887; cmv.estado = { status: 'closed', userId: null, queueId: 6 };
 });
 
 test('entrada nova: reserva → entrada SEM telefone com "Nome — CPF" → registrar → ler → fixar → gravar → ENCERRAR → marcar', async () => {
   const r = await abrir();
-  assert.deepEqual(r, { c: '8', h: H, ticketId: 175887, reutilizada: false });
+  assert.deepEqual(r, { c: '8', h: H, ticketId: 175887, reutilizada: false, situacao: 'aqui', setorAtualId: 6 });
   // R1: o corpo da entrada é SÓ o nome (o cliente do CMV manda semTelefone:true); telefone nunca chega ao CMV
   assert.deepEqual(cmv[0], ['abrir', { nome: 'Ana Teste — CPF 123.456.789-09' }]);
   assert.deepEqual(soCmv(), ['abrir', 'ler', 'fixar', 'encerrar']);
-  assert.deepEqual(ops, ['abrir', 'registrar', ['fixado', 175887], ['marcar', 'encerrado']]);
+  assert.deepEqual(ops, ['abrir', 'registrar', ['fixado', 175887, 6], ['marcar', 'encerrado']]);
   assert.equal(linha.encerrar, false);
 });
 
@@ -68,7 +70,7 @@ test('reaproveitada e recém-validada: zero chamadas ao CMV, ticketId da linha, 
   await abrir();
   cmv.length = 0; ops = [];
   const r = await abrir();
-  assert.deepEqual(r, { c: '8', h: H, ticketId: 175887, reutilizada: true });
+  assert.deepEqual(r, { c: '8', h: H, ticketId: 175887, reutilizada: true, situacao: 'aqui', setorAtualId: 6 });
   assert.deepEqual([...cmv], []);
   assert.deepEqual(ops, ['abrir']);
 });
@@ -90,7 +92,7 @@ test('Achado 16/12: canal reaproveitado com validação velha que o CMV não con
   linha.validadoEm = new Date(AGORA - REVALIDAR_APOS_MS - 1).toISOString();
   cmv.mortos.add(H); cmv.length = 0; ops = [];
   const r = await abrir();
-  assert.deepEqual(r, { c: '8', h: H2, ticketId: 175887, reutilizada: false });
+  assert.deepEqual(r, { c: '8', h: H2, ticketId: 175887, reutilizada: false, situacao: 'aqui', setorAtualId: 6 });
   assert.deepEqual(soCmv(), ['ler', 'abrir', 'ler', 'fixar', 'encerrar']);
   assert.deepEqual(ops.slice(0, 3), ['abrir', 'descartar', 'abrir']);
   assert.deepEqual(logs, ['[chat-conversa] canal=descartado motivo=cmv_nao_conhece']);
@@ -98,7 +100,7 @@ test('Achado 16/12: canal reaproveitado com validação velha que o CMV não con
 });
 
 test('Achado: linha antiga (validadoEm null, de antes da 0143) é validada; viva → só marca validado', async () => {
-  linha = { c: '8', h: H, t: 175887, fixado: true, validadoEm: null };
+  linha = { c: '8', h: H, t: 175887, setor: 6, fixado: true, validadoEm: null };
   const r = await abrir();
   assert.equal(r.reutilizada, true);
   assert.deepEqual(soCmv(), ['ler']);
@@ -106,7 +108,7 @@ test('Achado: linha antiga (validadoEm null, de antes da 0143) é validada; viva
 });
 
 test('Achado: só o 404 descarta; indisponibilidade ou recusa de negócio na leitura NÃO apagam canal bom', async () => {
-  linha = { c: '8', h: H, t: 175887, fixado: true, validadoEm: null };
+  linha = { c: '8', h: H, t: 175887, setor: 6, fixado: true, validadoEm: null };
   cmv.erroLer = new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 503);
   await assert.rejects(abrir(), (e) => e.codigo === 'CMV_INDISPONIVEL');
   assert.equal(linha.h, H, 'queda do CMV não apaga canal bom');
@@ -158,4 +160,117 @@ test('criarTetoEntradas: 2 por minuto; a 3ª espera o 1º sair da janela', () =>
   t = 60_000;
   assert.equal(pode().ok, true, 'a 1ª saiu da janela');
   assert.equal(pode().ok, false);
+});
+
+// ---- 0144 / trava 17/12: UMA conversa por conta; trocar de setor = updateAPI só no ticket encerrado ----
+test('decidirTroca: tabela inteira da regra do operador (sem exceção)', () => {
+  const T = (status, userId, queueId) => ({ status, userId, queueId });
+  const casos = [
+    [T('open', 5, 9), 9, { acao: 'nada', situacao: 'aqui' }], // já no setor pedido, qualquer status
+    [T('pending', null, 9), 9, { acao: 'nada', situacao: 'aqui' }],
+    [T('closed', null, 6), 9, { acao: 'mover', situacao: 'aqui' }],
+    [T('closed', 5, 6), 9, { acao: 'mover', situacao: 'aqui' }], // "Retornar ao mesmo atendente" desligado
+    [T('open', 5, 6), 9, { acao: 'recusar', situacao: 'em_atendimento' }],
+    [T('open', null, 6), 9, { acao: 'recusar', situacao: 'em_atendimento' }],
+    [T('pending', 5, 6), 9, { acao: 'recusar', situacao: 'em_atendimento' }],
+    [T('pending', null, 6), 9, { acao: 'recusar', situacao: 'aguardando' }], // D5: não move
+    [T('pending', null, null), 9, { acao: 'mover', situacao: 'aqui' }], // sem setor e sem dono: só o admin vê
+    [T('pending', 5, null), 9, { acao: 'recusar', situacao: 'em_atendimento' }],
+    [T('outro', null, 6), 9, { acao: 'recusar', situacao: 'em_atendimento' }], // desconhecido: fail-closed
+  ];
+  for (const [t, s, esperado] of casos) assert.deepEqual(decidirTroca(t, s), esperado, JSON.stringify([t, s]));
+  assert.throws(() => decidirTroca(null, 9), (e) => e instanceof CmvErro && e.codigo === 'TICKET_NAO_ENCONTRADO');
+});
+
+const pronta = (extra = {}) => { linha = { c: '8', h: H, t: 175887, setor: 6, fixado: true, validadoEm: new Date(AGORA).toISOString(), ...extra }; };
+
+test('troca de setor, ticket ENCERRADO: lerTicket ANTES do updateAPI (com nota), grava o setor novo e solta a reserva', async () => {
+  pronta();
+  const r = await abrir({ setorId: 9, nota: 'Motorista escolheu este assunto no app.' });
+  assert.deepEqual(r, { c: '8', h: H, ticketId: 175887, reutilizada: true, situacao: 'aqui', setorAtualId: 9 });
+  assert.deepEqual([...cmv], [['lerTicket', 175887], ['fixar', 175887, 9, 'Motorista escolheu este assunto no app.']]);
+  assert.deepEqual(ops, ['abrir', ['fixado', 175887, 9]]);
+  assert.equal(linha.reservaViva, false);
+});
+
+test('troca recusada (em atendimento / aguardando): ZERO updateAPI, grava o setor REAL do CMV e devolve a situação', async () => {
+  for (const [estado, situacao] of [
+    [{ status: 'open', userId: 5, queueId: 83 }, 'em_atendimento'],
+    [{ status: 'pending', userId: 5, queueId: 83 }, 'em_atendimento'],
+    [{ status: 'pending', userId: null, queueId: 83 }, 'aguardando'],
+  ]) {
+    pronta(); cmv.length = 0; ops = []; logs = []; cmv.estado = estado;
+    const r = await abrir({ setorId: 9 });
+    assert.deepEqual([r.situacao, r.setorAtualId, r.h], [situacao, 83, H], situacao);
+    assert.deepEqual(soCmv(), ['lerTicket'], 'nenhum updateAPI');
+    assert.deepEqual(ops, ['abrir', ['fixado', 175887, 83]]);
+    assert.deepEqual(logs, [`[chat-conversa] troca=recusada situacao=${situacao}`]);
+  }
+});
+
+test('ticket SEM setor e sem dono no CMV (fixar falhou / reabertura antes do refix): MOVE para o setor pedido', async () => {
+  pronta(); cmv.length = 0; ops = []; cmv.estado = { status: 'pending', userId: null, queueId: null };
+  const r = await abrir({ setorId: 9 });
+  assert.deepEqual([r.situacao, r.setorAtualId], ['aqui', 9]);
+  assert.deepEqual(soCmv(), ['lerTicket', 'fixar']);
+});
+
+test('ticket sem setor MAS com dono: não move (em_atendimento)', async () => {
+  pronta(); cmv.length = 0; cmv.estado = { status: 'pending', userId: 5, queueId: null };
+  const r = await abrir({ setorId: 9 });
+  assert.equal(r.situacao, 'em_atendimento');
+  assert.deepEqual(soCmv(), ['lerTicket']);
+});
+
+test('sempreLer (hub): mesmo setor no espelho ainda lê o CMV; ticket aberto em outro setor → recusa, sem updateAPI', async () => {
+  pronta({ setor: 9 }); cmv.length = 0; ops = [];
+  cmv.estado = { status: 'open', userId: 3, queueId: 83 };
+  const r = await abrir({ setorId: 9, sempreLer: true });
+  assert.deepEqual([r.situacao, r.setorAtualId], ['em_atendimento', 83]);
+  assert.deepEqual(soCmv(), ['lerTicket']);
+  pronta({ setor: 9 }); cmv.length = 0;
+  const semLer = await abrir({ setorId: 9 });
+  assert.equal(semLer.situacao, 'aqui');
+  assert.deepEqual(soCmv(), [], 'app no mesmo setor: zero chamadas');
+});
+
+test('fail-closed: GET do ticket falha ou 404 → nenhum updateAPI, nada gravado, reserva solta e o erro sobe', async () => {
+  for (const [erro, estado, codigo] of [
+    [new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 503), undefined, 'CMV_INDISPONIVEL'],
+    [null, null, 'TICKET_NAO_ENCONTRADO'],
+  ]) {
+    pronta(); cmv.length = 0; ops = []; cmv.erroTicket = erro; cmv.estado = estado;
+    await assert.rejects(abrir({ setorId: 9 }), (e) => e.codigo === codigo);
+    assert.deepEqual(soCmv(), ['lerTicket'], codigo);
+    assert.deepEqual(ops, ['abrir', 'liberar'], codigo);
+    assert.deepEqual([linha.setor, linha.reservaViva], [6, false]);
+  }
+});
+
+test('mesmo setor e canal validado: 0 chamadas ao CMV (nem lerTicket)', async () => {
+  pronta();
+  const r = await abrir({ setorId: 6 });
+  assert.deepEqual([r.situacao, r.setorAtualId], ['aqui', 6]);
+  assert.deepEqual([...cmv], []);
+});
+
+test('troca já resolvida no CMV (ticket no setor pedido): só o GET, sem updateAPI', async () => {
+  pronta(); cmv.estado = { status: 'open', userId: 5, queueId: 9 };
+  const r = await abrir({ setorId: 9 });
+  assert.deepEqual([r.situacao, r.setorAtualId], ['aqui', 9]);
+  assert.deepEqual(soCmv(), ['lerTicket']);
+});
+
+test('troca concorrente na mesma conta (reserva viva) → a 2ª espera e desiste com CONVERSA_EM_ABERTURA, sem CMV', async () => {
+  pronta({ reservaViva: true });
+  await assert.rejects(abrir({ setorId: 9 }), (e) => e instanceof ErroAbertura && e.codigo === 'CONVERSA_EM_ABERTURA');
+  assert.deepEqual([...cmv], []);
+});
+
+test('troca com canal velho: revalida o canal (1 GET), lê o ticket (1 GET) e move (1 updateAPI) — nada de entrada nova', async () => {
+  pronta({ validadoEm: null });
+  const r = await abrir({ setorId: 9 });
+  assert.equal(r.setorAtualId, 9);
+  assert.deepEqual(soCmv(), ['ler', 'lerTicket', 'fixar']);
+  assert.equal(cmv.some((x) => x[0] === 'abrir'), false);
 });

@@ -80,7 +80,7 @@ export function ChamarMotorista({ contaMotoristaId }: { contaMotoristaId: number
       const r = await chamarMotorista({ contaMotoristaId, setorId: Number(setorId) });
       if (abertura.current === minha) setResultado(r);
     } catch (e) {
-      const { texto, esperaSeg } = erroChamar(e);
+      const { texto, esperaSeg } = erroChamar(e, setores ?? []);
       if (abertura.current === minha) setErro(texto);
       if (esperaSeg > 0) {
         setEsperando(true);
@@ -93,7 +93,7 @@ export function ChamarMotorista({ contaMotoristaId }: { contaMotoristaId: number
       enviando.current = false;
       setAbrindo(false);
     }
-  }, [contaMotoristaId, setorId]);
+  }, [contaMotoristaId, setorId, setores]);
 
   // O botão de confirmar some no sucesso: o foco vai para "Fechar" em vez de cair no body.
   useEffect(() => { if (resultado) fechar.current?.focus(); }, [resultado]);

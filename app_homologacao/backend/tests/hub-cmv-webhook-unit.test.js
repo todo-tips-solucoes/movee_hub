@@ -17,8 +17,11 @@ const rpc = async (nome, args) => {
   if (rpcResp instanceof Error) throw rpcResp;
   return nome === 'hub_chat_conversa_por_ticket' ? conversa : rpcResp;
 };
-let conversa; let fixacoes; let fixarErro; let listaSetores;
-const cliente = { fixarSetorTicket: async (t, q) => { fixacoes.push([t, q]); if (fixarErro) throw new Error('boom'); } };
+let conversa; let fixacoes; let fixarErro; let listaSetores; let ticket; let lidos;
+const cliente = {
+  fixarSetorTicket: async (t, q) => { fixacoes.push([t, q]); if (fixarErro) throw new Error('boom'); },
+  lerTicket: async (t) => { lidos.push(t); if (ticket instanceof Error) throw ticket; return ticket; },
+};
 const setores = { listar: async () => { if (listaSetores instanceof Error) throw listaSetores; return listaSetores; } };
 const esperar = () => new Promise((r) => { setTimeout(r, 30); }); // o refixar roda DEPOIS da resposta 200
 
@@ -32,7 +35,8 @@ before(async () => {
 });
 after(() => server.close());
 beforeEach(() => {
-  rpcs = []; rpcResp = 'push'; env.CMV_EMPRESA_TOKEN = CHAVE; logs = []; conversa = null; fixacoes = []; fixarErro = false;
+  rpcs = []; rpcResp = 'push'; env.CMV_EMPRESA_TOKEN = CHAVE; logs = []; conversa = null; fixacoes = []; fixarErro = false; lidos = [];
+  ticket = { status: 'pending', userId: null, queueId: null }; // reabertura recém-chegada: Aguardando, sem dono, sem setor
   listaSetores = [{ id: 6, nome: 'Financeiro' }, { id: 9, nome: 'Operacional' }];
 });
 
@@ -130,7 +134,7 @@ test('o log nunca recebe token, sender nem corpo', async () => {
   for (const proibido of ['TOKEN-FALSO', '554199999999', 'Texto sintetico', CHAVE, fixture.eventoId]) {
     assert.ok(!todo.includes(proibido), `log vazou ${proibido}`);
   }
-  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave|refixar=(falhou|ok)|msg fila=(\d+|-) status=(open|pending|closed|-)|troca fila=(\d+|-) origem=[a-z]+ reab=[01])$/.test(l)));
+  assert.ok(logs.every((l) => /^\[cmv-webhook\] (resultado=\w+|desligado: sem_chave|refixar=(falhou|ok|mantido)|setor_equipe=falhou|corrida=movido_com_dono|msg fila=(\d+|-) status=(open|pending|closed|-)|troca fila=(\d+|-) origem=[a-z]+ reab=[01])$/.test(l)));
 });
 
 // ---- V2: conversa por setor ----
@@ -223,11 +227,61 @@ const TROCA = (queueId, origemDoEvento) => ({ acao: 'action_from_user', fromMe: 
 
 test('troca automática para o setor de entrada (sistema/contato/chatbot) volta ao setor da conversa', async () => {
   for (const origem of ['sistema', 'contato', 'chatbot']) {
-    fixacoes = []; conversa = { contaId: 7, setorId: 9 }; rpcResp = 'registrado';
+    fixacoes = []; conversa = { contaId: 7, setorId: 9 }; rpcResp = 'registrado'; ticket = { status: 'pending', userId: null, queueId: 6 };
     await enviar(com({ ...TROCA(6, origem), chamadoId: 175924 }));
     await esperar();
     assert.deepEqual(fixacoes, [[175924, 9]], origem);
   }
+});
+
+test('trava 17/12: o refix SÓ move ticket Aguardando sem dono (lido no CMV); em atendimento, com dono ou GET falhando → não move', async () => {
+  for (const [t, esperado, logEsperado] of [
+    [{ status: 'pending', userId: null, queueId: 6 }, [[175924, 9]], 'refixar=ok'],
+    [{ status: 'open', userId: 3, queueId: 6 }, [], 'refixar=mantido'],
+    [{ status: 'open', userId: null, queueId: 6 }, [], 'refixar=mantido'],
+    [{ status: 'pending', userId: 3, queueId: 6 }, [], 'refixar=mantido'],
+    [{ status: 'closed', userId: null, queueId: 6 }, [], 'refixar=mantido'],
+    [{ status: 'pending', userId: null, queueId: 83 }, [], 'refixar=mantido'], // aviso atrasado: o ticket já está em outro setor
+    [null, [], 'refixar=falhou'], // 404: ticket sumiu
+    [new Error('cmv fora'), [], 'refixar=falhou'],
+  ]) {
+    fixacoes = []; lidos = []; logs = []; ticket = t; conversa = { contaId: 7, setorId: 9 }; rpcResp = 'registrado';
+    await enviar(com({ ...TROCA(6, 'sistema'), chamadoId: 175924 }));
+    await esperar();
+    assert.deepEqual(fixacoes, esperado, JSON.stringify(t));
+    assert.deepEqual(lidos, [175924], 'lerTicket ANTES de qualquer updateAPI');
+    assert.ok(logs.includes(`[cmv-webhook] ${logEsperado}`), JSON.stringify([t, logs]));
+  }
+});
+
+test('troca feita pela equipe no CMV (painel/flowbuilder/ia) grava o setor atual da conversa (RPC) e não move nada', async () => {
+  for (const origem of ['painel', 'flowbuilder', 'ia']) {
+    rpcs = []; fixacoes = []; lidos = []; rpcResp = 'registrado';
+    await enviar(com({ ...TROCA(83, origem), chamadoId: '175924' }));
+    await esperar();
+    assert.deepEqual(rpcs.slice(1), [{ nome: 'hub_chat_conversa_setor_por_ticket', args: { p_ticket_id: 175924, p_setor_id: 83 } }], origem);
+    assert.deepEqual([fixacoes, lidos], [[], []]);
+  }
+  // eco da NOSSA troca (api), troca automática, evento repetido e troca sem setor NÃO gravam
+  for (const [ev, res] of [[TROCA(83, 'api'), 'registrado'], [TROCA(83, 'contato'), 'registrado'], [TROCA(83, 'painel'), 'repetido'], [TROCA(null, 'painel'), 'registrado']]) {
+    rpcs = []; rpcResp = res;
+    await enviar(com({ ...ev, chamadoId: 175924 }));
+    await esperar();
+    assert.equal(rpcs.some((x) => x.nome === 'hub_chat_conversa_setor_por_ticket'), false, JSON.stringify([ev.origemDoEvento, res]));
+  }
+});
+
+test('corrida GET→updateAPI: só o eco "api" com dono (e não encerrado) loga corrida=movido_com_dono; nada é revertido', async () => {
+  rpcResp = 'registrado';
+  const eco = (td) => com({ acao: 'action_from_user', fromMe: false, mensagem: undefined, origemDoEvento: 'api', chamadoId: 175924, ticketData: { queueId: 9, ...td } });
+  await enviar(eco({ userId: 3, status: 'pending' }));
+  await esperar();
+  assert.equal(logs.filter((l) => l === '[cmv-webhook] corrida=movido_com_dono').length, 1);
+  logs = [];
+  for (const td of [{ userId: null, status: 'pending' }, { userId: 3, status: 'closed' }, {}]) await enviar(eco(td));
+  await esperar();
+  assert.equal(logs.includes('[cmv-webhook] corrida=movido_com_dono'), false);
+  assert.deepEqual(fixacoes, []);
 });
 
 test('troca NÃO re-fixa: feita por gente/fluxo, eco "api", já no setor certo, origem desconhecida, ticket sem conversa', async () => {

@@ -1,4 +1,4 @@
-// Chamar motorista (PLANO-CHAMAR-MOTORISTA F3): sem conta, sucesso nova/reutilizada, 429 com espera, 503,
+// Chamar motorista (PLANO-CHAMAR-MOTORISTA F3): sem conta, sucesso nova/reutilizada, 429 com espera, 503, 409 outra equipe,
 // trava de duplo clique. O gate de permissão é testado na ficha (motoristas/[id]/page.test.tsx).
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +89,25 @@ describe('ChamarMotorista', () => {
     await abrirEEscolher();
     fireEvent.click(confirmar());
     expect(await screen.findByRole('alert')).toHaveTextContent(MENSAGENS_CHAT_APP.CMV_DESLIGADO);
+    expect(confirmar()).toBeEnabled();
+  });
+
+  it.each([
+    ['em_atendimento', 'em atendimento'],
+    ['aguardando', 'aguardando'],
+  ])('409 ATENDIMENTO_EM_OUTRA_EQUIPE (%s): diz com qual equipe está, sem segurar o botão', async (situacao, estado) => {
+    mockChamar.mockRejectedValue(
+      new ChatAppApiError(409, 'x', 'ATENDIMENTO_EM_OUTRA_EQUIPE', undefined, { situacao, setorAtualId: 3 })
+    );
+    render(<ChamarMotorista contaMotoristaId={7} />);
+    await abrirEEscolher();
+    fireEvent.click(confirmar());
+    const alertas = await screen.findAllByRole('alert');
+    expect(alertas).toHaveLength(1); // anúncio único
+    expect(alertas[0]).toHaveTextContent(
+      `Este motorista já está com a equipe Financeiro (${estado}). Transfira pelo CMV se precisar.`
+    );
+    expect(screen.queryByRole('status')).toBeNull();
     expect(confirmar()).toBeEnabled();
   });
 

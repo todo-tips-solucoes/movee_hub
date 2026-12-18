@@ -4,13 +4,15 @@
  * chat-motorista V2 — lista de setores do chat. Os nomes vêm do backend (os mesmos do menu de saudação
  * do CMV e da tela "Chat do app" do hub). Tocar num setor pede a conversa dele e navega para o link
  * devolvido (validado em lib/chat-externo.ts). `?setor=<id>` (push) abre direto aquele setor.
+ * Contato único: a conversa é uma só. Se ela está com outra equipe, o backend não muda o setor; aqui o motorista
+ * vê com qual equipe está e segue por um link (navegar direto esconderia o aviso).
  */
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ApiError } from '@/lib/api-client';
-import { abrirConversaChat, erroAberturaChat, listarSetoresChat, type SetorChat } from '@/lib/chat-externo';
+import { abrirConversaChat, avisoConversa, erroAberturaChat, listarSetoresChat, type SetorChat } from '@/lib/chat-externo';
 import { AlertCircle, Chat, RefreshCw } from '@/components/ui/icons';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -22,6 +24,9 @@ function Setores() {
   const [falhaLista, setFalhaLista] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [abrindo, setAbrindo] = useState<number | null>(null);
+  const [atual, setAtual] = useState<number | null>(null); // setor em que a conversa está (vem do POST)
+  const [aviso, setAviso] = useState<{ texto: string; url: string } | null>(null);
+  const setoresRef = useRef<SetorChat[] | null>(null); // `abrir` lê o nome do setor atual sem depender da lista
   const emCurso = useRef(false); // trava síncrona: dois toques no mesmo tick não disparam dois POSTs
   const autoAberto = useRef(false);
   const espera = useRef<{ ate: number; erro: unknown }>({ ate: 0, erro: null }); // segura novos toques até a espera passar
@@ -31,7 +36,9 @@ function Setores() {
     setFalhaLista(false);
     setIndisponivel(false);
     try {
-      setSetores(await listarSetoresChat());
+      const lista = await listarSetoresChat();
+      setoresRef.current = lista;
+      setSetores(lista);
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) setIndisponivel(true);
       else setFalhaLista(true);
@@ -52,9 +59,18 @@ function Setores() {
     emCurso.current = true;
     setAbrindo(id);
     setErro(null);
+    setAviso(null);
     try {
-      const url = await abrirConversaChat(id);
+      const { url, situacao, setorAtualId } = await abrirConversaChat(id);
       if (!url) throw new Error('url fora do contrato');
+      setAtual(setorAtualId ?? id);
+      const texto = avisoConversa(situacao, setoresRef.current?.find((s) => s.id === setorAtualId)?.nome);
+      if (texto) {
+        setAviso({ texto, url });
+        setAbrindo(null);
+        emCurso.current = false;
+        return;
+      }
       // Voltar do chat cai na lista, não reabre o setor do push.
       window.history.replaceState(null, '', '/chat');
       window.location.assign(url);
@@ -123,6 +139,18 @@ function Setores() {
 
   return (
     <>
+      {aviso && (
+        <div role="status" className="mb-3 flex flex-col gap-3 rounded-xl bg-primary/10 p-3 text-sm text-foreground">
+          <p>{aviso.texto}</p>
+          <a
+            href={aviso.url}
+            onClick={() => window.history.replaceState(null, '', '/chat')}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Chat className="h-4 w-4" aria-hidden="true" /> Continuar conversa
+          </a>
+        </div>
+      )}
       {erro && (
         <p role="alert" className="mb-3 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
           {erro}
@@ -141,7 +169,10 @@ function Setores() {
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
                 <Chat className="h-6 w-6" aria-hidden="true" />
               </span>
-              <span className="min-w-0 flex-1 text-base font-extrabold leading-tight">{s.nome}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-extrabold leading-tight">{s.nome}</span>
+                {atual === s.id && <span className="block text-sm text-muted-foreground">Conversa aberta aqui</span>}
+              </span>
               {abrindo === s.id ? (
                 <span className="text-sm text-muted-foreground">Abrindo…</span>
               ) : (
