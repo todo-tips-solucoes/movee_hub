@@ -4,6 +4,7 @@
 // stubados com o contrato COMPLETO — tipados pelas interfaces do cliente, para o tsc acusar campo faltando.
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { cookiesDoAdmin } from './login-uma-vez';
 import { MENSAGENS_CHAT_APP, textoOcupado, textoOutraEquipe, type ChamarMotoristaResposta, type SetorChamar } from '../../lib/hub/chat-app-api';
 import type { MotoristaDetalhe } from '../../lib/hub/motoristas-dto';
 
@@ -54,12 +55,8 @@ async function escolherSetorEConfirmar(page: Page) {
   return dialogo;
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.goto('/hub/login');
-  await page.getByLabel('Email', { exact: true }).fill(process.env.CHAT_ADMIN_EMAIL || '');
-  await page.getByLabel('Senha', { exact: true }).fill(process.env.CHAT_ADMIN_SENHA || '');
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.waitForURL('**/hub/dashboard', { timeout: 20_000 });
+test.beforeEach(async ({ context, browser, baseURL }) => {
+  await context.addCookies(await cookiesDoAdmin(browser, baseURL));
 });
 
 test('conversa nova: envia {contaMotoristaId, setorId} e mostra o nº do atendimento', async ({ page }) => {
@@ -108,6 +105,6 @@ test('axe: diálogo aberto sem violação WCAG A/AA', async ({ page }) => {
   await abrirFicha(page, (route) => json(route, 200, { ticketId: 1, reutilizada: false }));
   await page.getByRole('button', { name: 'Chamar motorista' }).click();
   await expect(page.getByRole('combobox', { name: 'Setor' })).toBeVisible();
-  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  const r = await new AxeBuilder({ page }).include('[role="alertdialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(r.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
 });

@@ -2,6 +2,7 @@
 // stubado com TODOS os campos obrigatórios do contrato (stub que omite campo é invisível ao tsc).
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { cookiesDoAdmin } from './login-uma-vez';
 import { TEXTO_CMV_FORA, TEXTO_CMV_RECUSOU, TEXTO_SALVO, type ChatApp } from '../../lib/hub/chat-app-api';
 
 const SAUDE = {
@@ -35,12 +36,8 @@ async function abrir(page: Page, get: ChatApp, put?: (route: Route, corpo: unkno
   await expect(page.getByRole('heading', { name: 'Setores que aparecem no app' })).toBeVisible();
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.goto('/hub/login');
-  await page.getByLabel('Email', { exact: true }).fill(process.env.CHAT_ADMIN_EMAIL || '');
-  await page.getByLabel('Senha', { exact: true }).fill(process.env.CHAT_ADMIN_SENHA || '');
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.waitForURL('**/hub/dashboard', { timeout: 20_000 });
+test.beforeEach(async ({ context, browser, baseURL }) => {
+  await context.addCookies(await cookiesDoAdmin(browser, baseURL));
 });
 
 test('lista os setores, alterna e só habilita Salvar com mudança; setor sem nome aparece para desmarcar', async ({ page }) => {
@@ -88,5 +85,5 @@ test('CMV fora do ar: aviso e Salvar desabilitado', async ({ page }) => {
 test('axe: nenhuma violação WCAG A/AA', async ({ page }) => {
   await abrir(page, base());
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
-  expect(r.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(' ')} ${n.any[0]?.message ?? ''}`).join(' | ')}`)).toEqual([]);
 });
