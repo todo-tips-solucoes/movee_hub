@@ -1,13 +1,14 @@
 /**
- * chat-conversa-abrir — abertura da conversa conta×setor no Chat Externo do CMV, comum ao APP
- * (routes/motorista-chat.js) e ao HUB "Chamar motorista" (routes/hub-chat-app.js).
- * Plano: docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md (F2, Revisão 16/12 R1–R3, Achado de 16/12).
+ * chat-conversa-abrir — a conversa da CONTA no Chat Externo do CMV (um contato, um ticket), comum ao APP
+ * (routes/motorista-chat.js), ao HUB "Chamar motorista" (routes/hub-chat-app.js) e ao refix do webhook (decidirTroca).
+ * Planos: docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md (R1–R3) e PLANO-CONTATO-UNICO.md (0144, trava 17/12).
  *
  * `porta` = as RPCs já amarradas à identidade de quem chama (app: claim motoristaCnpj; hub: p_conta + permissão):
- *   { abrir(), registrar({c,h}), fixado(ticketId), liberar(), marcar('encerrado'|'validado'), descartar(h) }
+ *   { abrir(), registrar({c,h}), fixado(ticketId, setorEfetivo), liberar(), marcar('encerrado'|'validado'), descartar(h) }
  *
- * Fluxo da entrada nova: reserva → entrada SEM telefone (R1) → registrar → ler ticket → fixar setor → gravar → ENCERRAR (R2).
- * Canal reaproveitado: revalidado no CMV quando a última validação é velha; o CMV não conhece mais → descarta e entra de novo.
+ * Entrada nova (conta sem conversa): reserva → entrada SEM telefone (R1) → registrar → ler canal → fixar setor → gravar
+ * → ENCERRAR (R2). Conversa existente em OUTRO setor: lerTicket → decidirTroca → updateAPI só em 'mover' → grava o setor
+ * efetivo. Mesmo setor com canal validado: 0 chamadas ao CMV. Canal que o CMV não conhece mais: descarta e entra de novo.
  * O `h` é credencial: nunca vai a log; quem chama decide se o devolve (só o app, ao dono).
  */
 'use strict';
@@ -58,10 +59,28 @@ function criarTetoEntradas(max, janelaMs, agora = Date.now) {
 }
 
 /**
- * → { c, h, ticketId, reutilizada }. Erros: ErroAbertura (CONVERSA_EM_ABERTURA, HUB_SEM_VAGA), CmvErro (CMV), erro da RPC.
+ * Regra de troca de setor (operador, 17/12 — sem exceção; "Retornar ao mesmo atendente" desligado em todos os setores).
+ * ticket = cliente.lerTicket() → { acao: 'nada'|'mover'|'recusar', situacao: 'aqui'|'em_atendimento'|'aguardando' }.
+ *   no setor pedido → nada · encerrado → mover (segue encerrado) · aberto, ou aguardando com dono → recusar em_atendimento
+ *   · sem setor e sem dono → mover · aguardando sem dono em outro setor → recusar aguardando (D5).
+ *   Ticket desconhecido (null) → erro: nada se move (fail-closed).
+ */
+function decidirTroca(ticket, setorPedido) {
+  if (!ticket) throw new CmvErro('negocio', 'TICKET_NAO_ENCONTRADO', 0);
+  if (ticket.queueId === setorPedido) return { acao: 'nada', situacao: 'aqui' };
+  if (ticket.status === 'closed') return { acao: 'mover', situacao: 'aqui' };
+  // Sem setor e sem dono só o admin vê: entrada cujo fixar falhou ou reabertura antes do refix. Mover não tira de ninguém.
+  if (ticket.queueId === null && ticket.userId === null) return { acao: 'mover', situacao: 'aqui' }; // guarda:TROCA-SEM-SETOR
+  if (ticket.status === 'pending' && ticket.userId === null) return { acao: 'recusar', situacao: 'aguardando' }; // guarda:TROCA-AGUARDANDO
+  return { acao: 'recusar', situacao: 'em_atendimento' }; // open, aguardando com dono ou status desconhecido
+}
+
+/**
+ * → { c, h, ticketId, reutilizada, situacao, setorAtualId }. `nota` = texto fixo (sem dado pessoal) da transferência.
+ * Erros: ErroAbertura (CONVERSA_EM_ABERTURA, HUB_SEM_VAGA), CmvErro (CMV), erro da RPC.
  */
 async function abrirConversa({
-  porta, cliente, setorId, dormir, podeEntrar = () => ({ ok: true, retryAfter: 0 }), agora = Date.now, log = console,
+  porta, cliente, setorId, nota, dormir, sempreLer = false, podeEntrar = () => ({ ok: true, retryAfter: 0 }), agora = Date.now, log = console,
 }) {
   async function esperarLivre() {
     let r = await porta.abrir();
@@ -77,38 +96,63 @@ async function abrirConversa({
   // ou corpo ilegível SOBE: descartar é destrutivo (contato e ticket novos, ticket antigo sem vínculo), então na dúvida
   // o canal fica. HIPÓTESE a medir no deploy: o canal apagado no CMV responde 404.
   const lerCanal = (conv) => cliente.lerConfigCanal(conv.c, conv.h);
+  // Mesma condição em que a RPC abrir deixou a reserva da conta com esta requisição (0144).
+  const trocaPendente = (conv) => conv.fixar !== false || conv.setorAtualId !== setorId;
 
-  // Fixa o setor e encerra (R2) — idempotente e retentável. null = o CMV não conhece mais este canal (reaproveitado).
+  // null = o CMV não conhece mais este canal (reaproveitado).
   async function concluir(conv, reutilizada) {
     let ticketId = conv.ticketId ?? null;
+    // sempreLer (hub): o setor gravado no hub é espelho; a equipe só recebe 'aqui' com o CMV confirmando.
+    const trocar = reutilizada && (trocaPendente(conv) || sempreLer);
     const validadoEm = Date.parse(conv.validadoEm ?? '');
     const revalidar = reutilizada && !(validadoEm > agora() - REVALIDAR_APOS_MS);
-    if (conv.fixar !== false || revalidar) {
+    if (!reutilizada || revalidar || conv.fixar !== false || (trocar && !ticketId)) {
       const cfg = await lerCanal(conv);
       if (!cfg) {
         if (reutilizada) return null;
         throw new CmvErro('negocio', 'CANAL_SEM_TICKET', 0); // canal recém-aberto: fica registrado; o próximo abrir re-tenta
       }
-      if (conv.fixar !== false) {
-        if (!cfg.ticketId) throw new CmvErro('negocio', 'CANAL_SEM_TICKET', 0);
-        ticketId = cfg.ticketId;
-        await cliente.fixarSetorTicket(ticketId, setorId);
-        await porta.fixado(ticketId); // grava ticket + setor_fixado + validado_em
-      } else {
-        await porta.marcar('validado');
-      }
+      ticketId = cfg.ticketId ?? ticketId;
+      if (!ticketId && (!reutilizada || trocar)) throw new CmvErro('negocio', 'CANAL_SEM_TICKET', 0);
+      if (reutilizada && !trocar) await porta.marcar('validado');
     }
-    if (!reutilizada && conv.encerrar && ticketId) {
-      // Só na MESMA requisição da entrada: re-tentar depois pode encerrar um atendimento em que o motorista ou o
-      // atendente já escreveu (some da fila). Falhou → fica um ticket vazio em Aguardando (mal menor, medido sem dano).
-      try {
-        await cliente.encerrarTicket(ticketId);
-        await porta.marcar('encerrado');
-      } catch (e) {
-        log.warn(`[chat-conversa] encerrar=falhou codigo=${(e && e.codigo) || (e && e.name) || 'erro'}`);
+    const feito = (situacao, setorAtualId) => ({ c: conv.c, h: conv.h, ticketId, reutilizada, situacao, setorAtualId });
+
+    if (!reutilizada) { // entrada nova: o ticket acabou de nascer pela página de entrada
+      await cliente.fixarSetorTicket(ticketId, setorId);
+      await porta.fixado(ticketId, setorId);
+      if (conv.encerrar) {
+        // Só na MESMA requisição da entrada: re-tentar depois pode encerrar um atendimento em que o motorista ou o
+        // atendente já escreveu (some da fila). Falhou → fica um ticket vazio em Aguardando (mal menor, medido sem dano).
+        try {
+          await cliente.encerrarTicket(ticketId);
+          await porta.marcar('encerrado');
+        } catch (e) {
+          log.warn(`[chat-conversa] encerrar=falhou codigo=${(e && e.codigo) || (e && e.name) || 'erro'}`);
+        }
       }
+      return feito('aqui', setorId);
     }
-    return { c: conv.c, h: conv.h, ticketId, reutilizada };
+    if (!trocar) return feito('aqui', setorId);
+
+    const ticket = await cliente.lerTicket(ticketId);
+    const d = decidirTroca(ticket, setorId);
+    if (d.acao === 'mover') await cliente.fixarSetorTicket(ticketId, setorId, nota);
+    // recusado: vale o setor que o CMV diz (ticket sem setor → fica a intenção gravada)
+    const efetivo = d.acao === 'recusar' ? (ticket.queueId ?? conv.setorAtualId) : setorId;
+    await porta.fixado(ticketId, efetivo);
+    if (d.acao === 'recusar') log.info(`[chat-conversa] troca=recusada situacao=${d.situacao}`);
+    return feito(efetivo === setorId ? 'aqui' : d.situacao, efetivo);
+  }
+
+  // Conversa existente: se esta requisição segura a reserva da conta, falha a solta (o próximo toque não espera 45 s).
+  async function reaproveitar(conv) {
+    try {
+      return await concluir(conv, true);
+    } catch (e) {
+      if (trocaPendente(conv)) await porta.liberar().catch(() => {});
+      throw e;
+    }
   }
 
   async function entrar(r) {
@@ -129,7 +173,7 @@ async function abrirConversa({
     } catch (e) {
       if (tokenDoErro(e) !== 'RESERVA_PERDIDA') throw e;
       const venceu = await porta.abrir(); // reserva expirou e outra requisição registrou: entrega a conversa dela
-      const feito = venceu.estado === 'pronta' ? await concluir(venceu, true) : null;
+      const feito = venceu.estado === 'pronta' ? await reaproveitar(venceu) : null;
       if (!feito) throw e;
       return feito;
     }
@@ -139,13 +183,16 @@ async function abrirConversa({
   for (let volta = 0; ; volta += 1) {
     const r = await esperarLivre();
     if (r.estado !== 'pronta') return entrar(r);
-    const feito = await concluir(r, true);
+    const feito = await reaproveitar(r);
     if (feito) return feito;
-    if (volta > 0) throw new CmvErro('negocio', 'CANAL_SEM_CONVERSA', 0);
+    if (volta > 0) {
+      if (trocaPendente(r)) await porta.liberar().catch(() => {});
+      throw new CmvErro('negocio', 'CANAL_SEM_CONVERSA', 0);
+    }
     // Achado de 16/12: contato/conversa apagados no CMV → o canal gravado leva a "Conversa não encontrada" para sempre.
     await porta.descartar(r.h);
     log.info('[chat-conversa] canal=descartado motivo=cmv_nao_conhece');
   }
 }
 
-module.exports = { abrirConversa, criarTetoEntradas, tokenDoErro, ErroAbertura, REVALIDAR_APOS_MS };
+module.exports = { abrirConversa, decidirTroca, criarTetoEntradas, tokenDoErro, ErroAbertura, REVALIDAR_APOS_MS };

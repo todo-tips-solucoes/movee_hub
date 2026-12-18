@@ -15,7 +15,6 @@ const base = (extra: Partial<ChatApp> = {}): ChatApp => ({
     { id: 2, nome: 'Suporte', noApp: false },
     { id: 99, nome: null, noApp: true },
   ],
-  saudacao: 'Olá! Como podemos ajudar?',
   gravadoEm: '2026-12-07T12:00:00.000Z',
   saude: SAUDE,
   ...extra,
@@ -59,16 +58,7 @@ test('lista os setores, alterna e só habilita Salvar com mudança; setor sem no
   await expect(page.getByText('Último aviso do chat').locator('xpath=following-sibling::dd')).toHaveText('nunca');
 });
 
-test('saudação obrigatória desabilita Salvar', async ({ page }) => {
-  await abrir(page, base());
-  await page.getByRole('switch', { name: 'Suporte' }).click();
-  await expect(page.getByRole('button', { name: 'Salvar' })).toBeEnabled();
-  await page.getByLabel('Saudação ao abrir a conversa').fill('');
-  await expect(page.getByRole('button', { name: 'Salvar' })).toBeDisabled();
-  await expect(page.getByText(/Escreva a saudação/)).toBeVisible();
-});
-
-test('salvar envia exatamente {setorIds, saudacao} e mostra a confirmação', async ({ page }) => {
+test('salvar envia exatamente {setorIds} (a conexão do CMV fica no painel do CMV) e mostra a confirmação', async ({ page }) => {
   let corpoPut: unknown = null;
   await abrir(page, base(), async (route, corpo) => {
     corpoPut = corpo;
@@ -77,7 +67,8 @@ test('salvar envia exatamente {setorIds, saudacao} e mostra a confirmação', as
   await page.getByRole('switch', { name: 'Suporte' }).click();
   await page.getByRole('button', { name: 'Salvar' }).click();
   await expect(page.getByText(TEXTO_SALVO)).toBeVisible();
-  expect(corpoPut).toEqual({ setorIds: [1, 2, 99], saudacao: 'Olá! Como podemos ajudar?' });
+  expect(corpoPut).toEqual({ setorIds: [1, 2, 99] });
+  await expect(page.getByText(/Saudação/)).toHaveCount(0);
 });
 
 test('502 CMV_RECUSOU mostra o texto de recusa', async ({ page }) => {

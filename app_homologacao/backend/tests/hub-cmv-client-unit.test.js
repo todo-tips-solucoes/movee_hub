@@ -65,15 +65,6 @@ test('http:// ou sem token → ativo()=false e zero chamadas', async () => {
   assert.equal(n, 0);
 });
 
-test('atualizarConexao envia só queueIds e greetingMessage', async () => {
-  let visto;
-  const { c } = cliente({ fetchImpl: async (url, o) => { visto = { url, o }; return resp(200, {}); } });
-  await c.atualizarConexao({ setorIds: [1, 2], saudacao: 'Oi' });
-  assert.equal(visto.url, 'https://cmv.exemplo/api/whatsapp/update');
-  assert.deepEqual(JSON.parse(visto.o.body), { queueIds: [1, 2], greetingMessage: 'Oi' });
-  assert.equal(visto.o.headers.Authorization, 'Bearer TOKEN-FALSO');
-});
-
 test('criarContato: contato que o CMV já conhece (alreadyExists) devolve o id existente e jaExistia, sem log', async () => {
   const log = espiaoLog();
   const corpo = { alreadyExists: true, existingContact: { id: 321, name: 'Fulano', number: '5541988887777', lid: 'x' } };
@@ -342,4 +333,43 @@ test('V2: nenhuma operação nova loga hash, token, nome ou telefone', async () 
   const todo = log.linhas.join('\n');
   assert.ok(log.linhas.length === 3);
   for (const p of [H32, 'TOKEN-FALSO', 'Ana Sigilo', '41999990001', ENTRADA]) assert.ok(!todo.includes(p), p);
+});
+
+// ---- 0144: lerTicket (trava 17/12) e nota de transferência ----
+test('fixarSetorTicket com nota: vai em notaDeTransferencia (aparada, até 1000); nota vazia não vai', async () => {
+  const corpos = [];
+  const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { corpos.push(JSON.parse(o.body)); return resp(200, {}); } });
+  await c.fixarSetorTicket(175887, 9, '  Motorista escolheu este assunto no app.  ');
+  await c.fixarSetorTicket(175887, 9, 'x'.repeat(1500));
+  await c.fixarSetorTicket(175887, 9, '   ');
+  assert.deepEqual(corpos[0], { ticketId: '175887', queueId: '9', notaDeTransferencia: 'Motorista escolheu este assunto no app.' });
+  assert.equal(corpos[1].notaDeTransferencia.length, 1000);
+  assert.deepEqual(corpos[2], { ticketId: '175887', queueId: '9' });
+});
+
+test('lerTicket: GET /api/tickets/{id} AUTENTICADO → só {status,userId,queueId}; 404 → null; nada do corpo vai a log', async () => {
+  const vistas = [];
+  const log = espiaoLog();
+  const corpo = { id: 175887, status: 'pending', userId: null, queueId: '9', protocol: '1674495', contact: { name: 'Ana Teste', number: '5541999990001', cpfcnpj: '123.456.789-09' } };
+  const { c } = cliente({ env: ENV2, log, fetchImpl: async (u, o) => { vistas.push({ u, o }); return resp(200, corpo); } });
+  assert.deepEqual(await c.lerTicket(175887), { status: 'pending', userId: null, queueId: 9 });
+  assert.equal(vistas[0].u, 'https://cmv.exemplo/api/tickets/175887');
+  assert.deepEqual([vistas[0].o.method, vistas[0].o.headers.Authorization, vistas[0].o.body], ['GET', 'Bearer TOKEN-FALSO', undefined]);
+  assert.deepEqual(await cliente({ env: ENV2, fetchImpl: async () => resp(200, { status: 'open', userId: 4, queueId: 6 }) }).c.lerTicket('175887'), { status: 'open', userId: 4, queueId: 6 });
+  assert.equal(await cliente({ env: ENV2, fetchImpl: async () => resp(404, {}) }).c.lerTicket(1), null);
+  assert.equal(log.linhas.length, 0);
+});
+
+test('lerTicket fail-closed: status desconhecido/corpo ilegível → CMV_INDISPONIVEL (log só com a ESTRUTURA); id inválido nem chama', async () => {
+  const log = espiaoLog();
+  await assert.rejects(cliente({ env: ENV2, log, fetchImpl: async () => resp(200, { estado: 'x', contact: { name: 'Ana Teste' } }) }).c.lerTicket(1),
+    (e) => e.codigo === 'CMV_INDISPONIVEL');
+  assert.ok(!log.linhas.join('\n').includes('Ana'), log.linhas.join('\n'));
+  assert.ok(log.linhas.some((l) => l.startsWith('[cmv] lerTicket formato inesperado: campos=estado,contact')));
+  await assert.rejects(cliente({ env: ENV2, fetchImpl: async () => resp(503, {}) }).c.lerTicket(1), (e) => e.codigo === 'CMV_INDISPONIVEL');
+  let n = 0;
+  for (const ruim of [0, -1, 'x', '1/../2', 1.5]) {
+    await assert.rejects(cliente({ env: ENV2, fetchImpl: async () => { n += 1; return resp(200, {}); } }).c.lerTicket(ruim), (e) => e.codigo === 'TICKET_INVALIDO');
+  }
+  assert.equal(n, 0);
 });

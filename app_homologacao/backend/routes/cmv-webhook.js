@@ -28,8 +28,10 @@ const idPositivo = (v) => {
 
 // troca de setor que o próprio CMV faz (regras, entrada do contato, chatbot) — essas a gente desfaz
 const ORIGENS_AUTOMATICAS = new Set(['sistema', 'contato', 'chatbot']);
+// troca feita por gente ou fluxo no CMV: respeitada E gravada como o setor atual da conversa (senão o refix a desfaria)
+const ORIGENS_EQUIPE = new Set(['painel', 'flowbuilder', 'ia']);
 // só palavras conhecidas vão ao log (o campo vem de fora)
-const ORIGENS_LOG = new Set([...ORIGENS_AUTOMATICAS, 'api', 'painel', 'flowbuilder', 'ia', 'agendamento']);
+const ORIGENS_LOG = new Set([...ORIGENS_AUTOMATICAS, ...ORIGENS_EQUIPE, 'api', 'agendamento']);
 
 function criarRouterWebhook({
   rpc = rpcPadrao, env = process.env, log = console, cliente = clienteCmv(), setores = leitorSetores(cliente),
@@ -52,16 +54,33 @@ function criarRouterWebhook({
     return Object.fromEntries(lista.map((s) => [s.id, s.nome]));
   }
 
-  // Best-effort, DEPOIS da resposta 200: o encerrado fica sem setor [M] e o menu pode voltar na retomada.
+  // Best-effort, DEPOIS da resposta 200: a reabertura chega sem setor e o ticket volta ao setor atual da conversa.
+  // Trava 17/12: só move o que o CMV diz estar Aguardando SEM dono e ainda onde o aviso disse;
+  // em atendimento ou com dono, nunca. Falha ao ler o ticket → não move.
   async function refixarSetor(ticketId, filaAtual) {
     try {
       const conv = await rpc('hub_chat_conversa_por_ticket', { p_ticket_id: ticketId });
-      if (conv && idPositivo(conv.setorId) && conv.setorId !== filaAtual) {
-        await cliente.fixarSetorTicket(ticketId, conv.setorId);
-        log.info('[cmv-webhook] refixar=ok');
+      if (!conv || !idPositivo(conv.setorId) || conv.setorId === filaAtual) return;
+      const t = await cliente.lerTicket(ticketId);
+      if (!t) throw new Error('ticket sumiu');
+      // Só o ticket que o CMV ainda mostra onde o aviso disse (sem setor, ou no setor da troca automática), Aguardando e
+      // sem dono: aviso atrasado/fora de ordem nunca desfaz transferência da equipe nem troca feita pelo app.
+      if (t.status !== 'pending' || t.userId !== null || t.queueId !== (filaAtual ?? null)) { // guarda:REFIX-ONDE-O-AVISO-DISSE
+        log.info('[cmv-webhook] refixar=mantido');
+        return;
       }
+      await cliente.fixarSetorTicket(ticketId, conv.setorId);
+      log.info('[cmv-webhook] refixar=ok');
     } catch {
       log.warn('[cmv-webhook] refixar=falhou');
+    }
+  }
+
+  async function gravarSetorDaEquipe(ticketId, setorId) {
+    try {
+      await rpc('hub_chat_conversa_setor_por_ticket', { p_ticket_id: ticketId, p_setor_id: setorId });
+    } catch {
+      log.warn('[cmv-webhook] setor_equipe=falhou');
     }
   }
 
@@ -82,6 +101,7 @@ function criarRouterWebhook({
     let chamadoId = null;
     let reabriu = false;
     let filaNova = null;
+    let trocaEquipe = false;
     try {
       const j = JSON.parse(bruto.toString('utf8'));
       const m = j && j.mensagem;
@@ -105,6 +125,12 @@ function criarRouterWebhook({
       if (j?.fromMe === false && !!m && j?.acao !== 'action_from_user') { // prova do 17/12, sem dado pessoal
         const st = ['open', 'pending', 'closed'].includes(j?.ticketData?.status) ? j.ticketData.status : '-';
         log.info(`[cmv-webhook] msg fila=${idPositivo(j?.queueId) ?? '-'} status=${st}`);
+      }
+      trocaEquipe = chamadoId !== null && filaNova !== null && j?.acao === 'action_from_user' && ORIGENS_EQUIPE.has(origem);
+      // corrida GET→updateAPI: o eco da NOSSA troca mostra o ticket já com dono (só mede; não reverte — laço)
+      if (origem === 'api' && j?.acao === 'action_from_user' && idPositivo(j?.ticketData?.userId) !== null
+        && j?.ticketData?.status !== 'closed') {
+        log.warn('[cmv-webhook] corrida=movido_com_dono');
       }
       if (j?.acao === 'action_from_user') {
         log.info(`[cmv-webhook] troca fila=${filaNova ?? '-'} origem=${ORIGENS_LOG.has(origem) ? origem : 'outra'} reab=${flag ? 1 : 0}`);
@@ -130,7 +156,10 @@ function criarRouterWebhook({
     }
     log.info(`[cmv-webhook] resultado=${resultado}`);
     res.status(200).json({ resultado });
-    if (reabriu && resultado !== 'repetido') refixarSetor(chamadoId, filaNova);
+    if (resultado !== 'repetido') {
+      if (reabriu) refixarSetor(chamadoId, filaNova);
+      else if (trocaEquipe) gravarSetorDaEquipe(chamadoId, filaNova);
+    }
     return undefined;
   });
 

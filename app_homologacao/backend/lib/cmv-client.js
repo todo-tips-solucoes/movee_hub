@@ -238,11 +238,6 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       return extrairLista(await chamar('listarSetores', 'GET', '/api/company/queues', undefined, { lerCorpo: true }));
     },
 
-    // Só queueIds e greetingMessage: sem whatsappId a API edita a própria conexão do token (F7).
-    async atualizarConexao({ setorIds, saudacao }) {
-      await chamar('atualizarConexao', 'POST', '/api/whatsapp/update', { queueIds: setorIds, greetingMessage: saudacao });
-    },
-
     async buscarContato(numero) {
       let corpo;
       try {
@@ -311,9 +306,34 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
       };
     },
 
-    // Só ticketId e queueId (o resto do ticket não muda); avisa o webhook com origemDoEvento "api".
-    async fixarSetorTicket(ticketId, queueId) {
-      await chamar('fixarSetorTicket', 'POST', '/api/tickets/updateAPI', { ticketId: String(ticketId), queueId: String(queueId) });
+    // Só ticketId e queueId (o resto do ticket não muda); avisa o webhook com origemDoEvento "api". `nota`: texto curto
+    // FIXO sem dado pessoal, mostrado à equipe como nota de transferência (campo `notaDeTransferencia`, até 1000).
+    async fixarSetorTicket(ticketId, queueId, nota) {
+      const corpo = { ticketId: String(ticketId), queueId: String(queueId) };
+      if (typeof nota === 'string' && nota.trim()) corpo.notaDeTransferencia = nota.trim().slice(0, 1000);
+      await chamar('fixarSetorTicket', 'POST', '/api/tickets/updateAPI', corpo);
+    },
+
+    /**
+     * "API Obter um Ticket" (rota AUTENTICADA, token da conexão) → { status, userId|null, queueId|null } ou null (404).
+     * A resposta traz o contato inteiro: só estes 3 campos saem daqui e nada do corpo vai a log (só a estrutura).
+     * Status fora de open/pending/closed → CMV_INDISPONIVEL: quem decide a troca falha fechado.
+     */
+    async lerTicket(ticketId) {
+      const id = Number(ticketId);
+      if (!Number.isSafeInteger(id) || id <= 0) throw new CmvErro('negocio', 'TICKET_INVALIDO', 0);
+      const corpo = await chamar('lerTicket', 'GET', `/api/tickets/${id}`, undefined, { lerCorpo: true, aceita404: true });
+      if (corpo === null) return null;
+      const status = corpo && typeof corpo === 'object' ? corpo.status : undefined;
+      if (!['open', 'pending', 'closed'].includes(status)) {
+        log.warn(`[cmv] lerTicket formato inesperado: ${formatoDaResposta(corpo)}`);
+        return falhar('lerTicket', new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 0));
+      }
+      const idOuNull = (v) => {
+        const n = typeof v === 'string' && /^[0-9]{1,15}$/.test(v) ? Number(v) : v;
+        return Number.isSafeInteger(n) && n > 0 ? n : null;
+      };
+      return { status, userId: idOuNull(corpo.userId), queueId: idOuNull(corpo.queueId) };
     },
 
     // R2: encerra o ticket aberto pela entrada ("API Encerrar Ticket", selo Todas, Token da Conexão). Volta para

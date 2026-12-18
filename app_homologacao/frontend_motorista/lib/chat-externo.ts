@@ -52,8 +52,33 @@ export async function listarSetoresChat(): Promise<SetorChat[]> {
   return r.setores ?? [];
 }
 
-/** POST da conversa do setor; devolve a URL já validada ou null (resposta fora do contrato). */
-export async function abrirConversaChat(setorId: number): Promise<string | null> {
-  const r = await api.post<{ url?: unknown }>('/motorista/chat/conversa', { setorId });
-  return urlConversaValida(r?.url);
+/** `aqui` = a conversa está no setor tocado; as outras = está com outra equipe e NÃO foi movida (contato único). */
+export type SituacaoConversa = 'aqui' | 'em_atendimento' | 'aguardando';
+
+export interface ConversaAberta {
+  /** URL já validada, ou null (resposta fora do contrato). */
+  url: string | null;
+  situacao: SituacaoConversa;
+  /** Setor em que a conversa está; null se não veio. */
+  setorAtualId: number | null;
+}
+
+/**
+ * POST da conversa do setor. Mesmo quando o backend recusa a troca de setor a `url` vem (a conversa existente).
+ * Situação ausente ou desconhecida = `aqui` (o comportamento de antes: navegar direto).
+ */
+export async function abrirConversaChat(setorId: number): Promise<ConversaAberta> {
+  const r = await api.post<{ url?: unknown; situacao?: unknown; setorAtualId?: unknown }>('/motorista/chat/conversa', { setorId });
+  const situacao = r?.situacao === 'em_atendimento' || r?.situacao === 'aguardando' ? r.situacao : 'aqui';
+  const setorAtualId = Number.isInteger(r?.setorAtualId) ? (r.setorAtualId as number) : null;
+  return { url: urlConversaValida(r?.url), situacao, setorAtualId };
+}
+
+/** Aviso quando a conversa ficou com outra equipe; null quando está no setor tocado. */
+export function avisoConversa(situacao: SituacaoConversa, nomeSetor: string | undefined): string | null {
+  if (situacao === 'aqui') return null;
+  const equipe = nomeSetor ? `a equipe ${nomeSetor}` : 'outra equipe';
+  return situacao === 'em_atendimento'
+    ? `Sua conversa está com ${equipe}. Continue por aqui.`
+    : `Sua conversa está aguardando ${equipe}. Continue por aqui.`;
 }

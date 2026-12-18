@@ -32,6 +32,8 @@ const limitePor = (max) => rateLimit({
   handler: (_req, res) => { res.status(429).json({ erro: 'LIMITE_EXCEDIDO' }); },
 });
 
+// nota de transferência no CMV: texto fixo, sem dado pessoal (o nome do setor não está à mão nesta rota)
+const NOTA_APP = 'Motorista escolheu este assunto no app.';
 const TOKENS = { CHAT_INDISPONIVEL: 403, SETOR_NAO_PERMITIDO: 400, RESERVA_PERDIDA: 409 };
 
 function criarRouterMotoristaChat({
@@ -76,15 +78,16 @@ function criarRouterMotoristaChat({
     const porta = {
       abrir: () => chamar('hub_chat_conversa_abrir'),
       registrar: ({ c, h }) => chamar('hub_chat_conversa_registrar', { p_c: c, p_h: h, p_ticket_id: null }),
-      fixado: (ticketId) => chamar('hub_chat_conversa_fixado', { p_ticket_id: ticketId }),
+      fixado: (ticketId, setor) => chamar('hub_chat_conversa_fixado', { p_setor_id: setor, p_ticket_id: ticketId }),
       liberar: () => chamar('hub_chat_conversa_liberar'),
       marcar: (acao) => chamar('hub_chat_conversa_marcar', { p_acao: acao }),
       descartar: (h) => chamar('hub_chat_conversa_descartar', { p_h: h }),
     };
     try {
       if (!cliente.ativo()) return res.status(503).json({ erro: 'CMV_DESLIGADO' });
-      const conv = await abrirConversa({ porta, cliente, setorId, dormir });
-      return res.json({ url: cliente.urlCanal(conv.c, conv.h) }); // o h só sai aqui, ao dono da conversa
+      const conv = await abrirConversa({ porta, cliente, setorId, dormir, nota: NOTA_APP });
+      // recusado (em_atendimento/aguardando) também devolve a URL: o motorista conversa no setor atual
+      return res.json({ url: cliente.urlCanal(conv.c, conv.h), situacao: conv.situacao, setorAtualId: conv.setorAtualId }); // o h só sai aqui, ao dono
     } catch (e) {
       return responderErro(res, 'POST /chat/conversa', e);
     }

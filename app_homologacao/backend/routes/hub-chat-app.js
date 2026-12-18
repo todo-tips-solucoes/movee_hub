@@ -8,8 +8,8 @@
  * mensagem do CMV (CmvErro já não a guarda).
  *
  * "Chamar motorista" (docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md, F2/R3): GET /setores-chamar e POST /chamar,
- * permissão chat_app.chamar_motorista. Abre (ou reaproveita) a conversa conta×setor pela MESMA rotina do app
- * (lib/chat-conversa-abrir), encerra a entrada (R2) e devolve só o ticketId. Resposta, log e auditoria NUNCA levam
+ * permissão chat_app.chamar_motorista. Abre (ou reaproveita e troca o setor de) a conversa ÚNICA da conta pela MESMA
+ * rotina do app (lib/chat-conversa-abrir), encerra a entrada (R2) e devolve só o ticketId; ticket com outra equipe → 409. Resposta, log e auditoria NUNCA levam
  * h, URL do canal, nome, telefone ou CPF.
  */
 
@@ -66,13 +66,10 @@ function classificarErroChamar(e) {
 }
 
 function validarCorpo(corpo) {
-  const { setorIds, saudacao } = corpo || {};
+  const { setorIds } = corpo || {};
   if (!Array.isArray(setorIds) || setorIds.length > 50) return null;
   if (!setorIds.every((n) => Number.isInteger(n) && n > 0) || new Set(setorIds).size !== setorIds.length) return null;
-  if (typeof saudacao !== 'string') return null;
-  const s = saudacao.trim();
-  if (s.length < 1 || s.length > 1000) return null;
-  return { setorIds, saudacao: s };
+  return { setorIds };
 }
 
 function criarRouterChatApp({
@@ -103,7 +100,6 @@ function criarRouterChatApp({
     return {
       cmvDisponivel,
       setores,
-      saudacao: cfg?.saudacao ?? '',
       gravadoEm: cfg?.gravadoEm ?? null,
       saude: Object.fromEntries(CAMPOS_SAUDE.map((k) => [k, saude?.[k] ?? null])),
     };
@@ -133,19 +129,10 @@ function criarRouterChatApp({
       return res.status(400).json({ erro: 'SETOR_DESCONHECIDO' });
     }
 
-    try {
-      // Setor de entrada = o PRIMEIRO da lista. O CMV só monta menu de saudação com 2+ setores na conexão (também na
-      // reabertura do ticket): com um só, a conversa vai direto para ele e o app/webhook fixam o setor escolhido.
-      // O hub guarda a lista completa (é ela que o app lista).
-      await cliente.atualizarConexao({ setorIds: corpo.setorIds.slice(0, 1), saudacao: corpo.saudacao });
-    } catch (e) {
-      if (!(e instanceof CmvErro)) throw e;
-      return e.tipo === 'negocio'
-        ? res.status(502).json({ erro: 'CMV_RECUSOU' })
-        : res.status(503).json({ erro: 'CMV_INDISPONIVEL' });
-    }
-
-    const r = await rpc('hub_chat_app_config_salvar', { p_setor_ids: corpo.setorIds, p_saudacao: corpo.saudacao }, ctx.claims);
+    // A conexão do CMV (setor de entrada, saudação) é configurada SÓ no painel do CMV (operador 17/12): sem setor de
+    // entrada a reabertura chega sem setor, sem chatbot, e o refix reaplica o setor da conversa. O hub guarda a lista
+    // de setores que o app mostra.
+    const r = await rpc('hub_chat_app_config_salvar', { p_setor_ids: corpo.setorIds, p_saudacao: null }, ctx.claims);
     await auditar({
       idEmpresa: ctx.entidadeAtiva,
       usuarioId: ctx.payload.sub,
@@ -191,13 +178,13 @@ function criarRouterChatApp({
     }
     if (!cliente.ativo()) return desligado(res);
 
-    const auditarResultado = (resultado) => auditar({
+    const auditarResultado = (resultado, extra = {}) => auditar({
       idEmpresa: ctx.entidadeAtiva,
       usuarioId: ctx.payload.sub,
       acao: 'chat_app.chamar_motorista',
       recurso: 'ContaMotorista',
       recursoId: conta,
-      detalhes: { setorId, resultado }, // só ids e código: nunca h/URL/nome/telefone/CPF
+      detalhes: { setorId, resultado, ...extra }, // só ids e código: nunca h/URL/nome/telefone/CPF
       claims: ctx.claims,
     });
     // a identidade da conversa é p_conta + a permissão do usuário (claims do hub); nunca a claim motoristaCnpj
@@ -205,20 +192,27 @@ function criarRouterChatApp({
     const porta = {
       abrir: () => chamar('hub_chat_equipe_conversa_abrir'),
       registrar: ({ c, h }) => chamar('hub_chat_equipe_conversa_registrar', { p_c: c, p_h: h, p_ticket_id: null }),
-      fixado: (ticketId) => chamar('hub_chat_equipe_conversa_fixado', { p_ticket_id: ticketId }),
+      fixado: (ticketId, setor) => chamar('hub_chat_equipe_conversa_fixado', { p_setor_id: setor, p_ticket_id: ticketId }),
       liberar: () => chamar('hub_chat_equipe_conversa_liberar'),
       marcar: (acao) => chamar('hub_chat_equipe_conversa_marcar', { p_acao: acao }),
       descartar: (h) => chamar('hub_chat_equipe_conversa_descartar', { p_h: h }),
     };
     try {
       // setor apagado no CMV (ainda na config) recusa antes de gastar uma entrada
-      if (!(await setoresChamar(ctx)).some((s) => s.id === setorId)) {
+      const setor = (await setoresChamar(ctx)).find((s) => s.id === setorId);
+      if (!setor) {
         await auditarResultado('SETOR_NAO_PERMITIDO');
         return res.status(422).json({ erro: 'SETOR_NAO_PERMITIDO' });
       }
-      const conv = await abrirConversa({ porta, cliente, setorId, dormir, podeEntrar, log });
-      await auditarResultado(conv.reutilizada ? 'reutilizada' : 'aberta');
-      return res.json({ ticketId: conv.ticketId, reutilizada: conv.reutilizada });
+      const nota = `Equipe chamou o motorista pelo hub para o setor ${setor.nome}.`; // fixo, sem dado pessoal
+      const conv = await abrirConversa({ porta, cliente, setorId, nota, dormir, sempreLer: true, podeEntrar, log });
+      const { situacao, setorAtualId } = conv;
+      if (situacao !== 'aqui') { // ticket com outra equipe: não move (trava 17/12)
+        await auditarResultado('ATENDIMENTO_EM_OUTRA_EQUIPE', { situacao, setorAtualId });
+        return res.status(409).json({ erro: 'ATENDIMENTO_EM_OUTRA_EQUIPE', situacao, setorAtualId });
+      }
+      await auditarResultado(conv.reutilizada ? 'reutilizada' : 'aberta', { setorAtualId });
+      return res.json({ ticketId: conv.ticketId, reutilizada: conv.reutilizada, situacao, setorAtualId });
     } catch (e) {
       const c = classificarErroChamar(e);
       if (c) await auditarResultado(c[1]);

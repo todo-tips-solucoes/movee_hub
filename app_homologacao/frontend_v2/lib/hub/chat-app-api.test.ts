@@ -12,6 +12,7 @@ import {
   obterChatApp,
   salvarChatApp,
   textoOcupado,
+  textoOutraEquipe,
 } from './chat-app-api';
 
 const TOKENS = ['CMV_RECUSOU', 'CMV_INDISPONIVEL', 'CMV_DESLIGADO', 'SETOR_DESCONHECIDO', 'VALIDACAO'];
@@ -42,18 +43,18 @@ describe('tokens do contrato → mensagem em português', () => {
 });
 
 describe('chamadas', () => {
-  it('PUT leva exatamente { setorIds, saudacao }, mesmo que sobre campo', async () => {
+  it('PUT leva exatamente { setorIds }, mesmo que sobre campo (saudação não vai mais)', async () => {
     const f = stubFetch({}, 200);
     await salvarChatApp({ setorIds: [3, 16], saudacao: 'Oi', extra: 'x' } as never);
     const [url, init] = f.mock.calls[0];
     expect(url).toBe('/api/v1/hub/chat-app');
     expect(init?.method).toBe('PUT');
-    expect(JSON.parse(String(init?.body))).toEqual({ setorIds: [3, 16], saudacao: 'Oi' });
+    expect(JSON.parse(String(init?.body))).toEqual({ setorIds: [3, 16] });
   });
 
   it('erro do backend vira ChatAppApiError com código e mensagem', async () => {
     stubFetch({ erro: 'CMV_RECUSOU' }, 502);
-    const e = await salvarChatApp({ setorIds: [], saudacao: 'x' }).catch((x: unknown) => x);
+    const e = await salvarChatApp({ setorIds: [] }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ChatAppApiError);
     expect((e as ChatAppApiError).codigo).toBe('CMV_RECUSOU');
     expect((e as ChatAppApiError).message).toBe(TEXTO_CMV_RECUSOU);
@@ -126,6 +127,25 @@ describe('chamar motorista', () => {
       expect(r.esperaSeg).toBe(0);
     }
   );
+
+  it.each([
+    ['em_atendimento', 'Este motorista já está com a equipe Operacional (em atendimento). Transfira pelo CMV se precisar.'],
+    ['aguardando', 'Este motorista já está com a equipe Operacional (aguardando). Transfira pelo CMV se precisar.'],
+  ])('409 ATENDIMENTO_EM_OUTRA_EQUIPE %s: nome do setor atual pela lista do diálogo, sem segurar', async (situacao, texto) => {
+    stubFetchHeaders({ erro: 'ATENDIMENTO_EM_OUTRA_EQUIPE', situacao, setorAtualId: 16 }, 409);
+    const e = await chamarMotorista({ contaMotoristaId: 7, setorId: 3 }).catch((x: unknown) => x);
+    expect((e as ChatAppApiError).outraEquipe).toEqual({ situacao, setorAtualId: 16 });
+    expect(erroChamar(e, [{ id: 3, nome: 'Financeiro' }, { id: 16, nome: 'Operacional' }])).toEqual({ texto, esperaSeg: 0 });
+  });
+
+  it('409 ATENDIMENTO_EM_OUTRA_EQUIPE com setor fora da lista: não inventa nome', async () => {
+    stubFetchHeaders({ erro: 'ATENDIMENTO_EM_OUTRA_EQUIPE', situacao: 'aguardando', setorAtualId: 99 }, 409);
+    const e = await chamarMotorista({ contaMotoristaId: 7, setorId: 3 }).catch((x: unknown) => x);
+    expect(erroChamar(e).texto).toBe(textoOutraEquipe('aguardando', undefined));
+    expect(textoOutraEquipe('aguardando', undefined)).toBe(
+      'Este motorista já está com outra equipe (aguardando). Transfira pelo CMV se precisar.'
+    );
+  });
 
   it('VALIDACAO e CMV_RECUSOU do chamar não usam o texto da tela de config', async () => {
     for (const erro of ['VALIDACAO', 'CMV_RECUSOU']) {

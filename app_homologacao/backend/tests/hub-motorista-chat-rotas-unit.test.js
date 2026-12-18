@@ -11,37 +11,38 @@ const H = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const CNPJ = '91000000000001';
 const erroRpc = (token) => Object.assign(new Error('rpc'), { body: JSON.stringify({ message: token }) });
 
-// Banco falso: a MESMA máquina de estados da RPC (pronta / ocupada / reservada), sem lock real (JS é single-thread).
+// Banco falso: a MESMA máquina de estados das RPCs da 0144 (UMA conversa por conta; reserva por conta também na troca),
+// sem lock real (JS é single-thread).
 let db; let chamadas; let cmv; let logs; let configurados; let elegivel;
 const rpc = async (nome, corpo, req) => {
   const cnpj = req.motorista.cnpjPrestador; // o que o emissor da claim veria
   chamadas.push({ nome, corpo, cnpj });
   if (!elegivel) throw erroRpc('CHAT_INDISPONIVEL');
   if (nome === 'hub_chat_motorista_setores') return { setorIds: configurados, naoLidas: { 6: 2 } };
+  const r = db.get(cnpj);
   if (nome === 'hub_chat_conversa_abrir') {
-    const k = `${cnpj}:${corpo.p_setor_id}`;
-    const r = db.get(k);
-    if (r && r.h) return { estado: 'pronta', c: r.c, h: r.h, ticketId: r.t ?? null, fixar: !r.fixado, encerrar: !!r.encerrar, validadoEm: r.validadoEm }; // conversa existente: não exige setor na config
-    if (!configurados.includes(corpo.p_setor_id)) throw erroRpc('SETOR_NAO_PERMITIDO');
-    if (r) return { estado: 'ocupada' };
-    db.set(k, {});
+    const p = corpo.p_setor_id;
+    if ((!r || r.setor !== p) && !configurados.includes(p)) throw erroRpc('SETOR_NAO_PERMITIDO'); // criar/trocar exige config
+    if (r && (r.reservaViva || !r.h)) return { estado: 'ocupada' };
+    if (r) {
+      if (!r.fixado || r.setor !== p) r.reservaViva = true;
+      return { estado: 'pronta', c: r.c, h: r.h, ticketId: r.t ?? null, setorAtualId: r.setor, fixar: !r.fixado, encerrar: !!r.encerrar, validadoEm: r.validadoEm };
+    }
+    db.set(cnpj, { reservaViva: true, setor: p });
     return { estado: 'reservada', nome: 'Ana Teste', cpf: '12345678909' }; // R1: o banco não devolve mais o telefone
   }
   if (nome === 'hub_chat_conversa_registrar') {
-    const k = `${cnpj}:${corpo.p_setor_id}`;
-    if (db.get(k)?.h) throw erroRpc('RESERVA_PERDIDA');
-    db.set(k, { c: corpo.p_c, h: corpo.p_h, t: corpo.p_ticket_id, encerrar: true, validadoEm: new Date().toISOString() });
+    if (!r || r.h) throw erroRpc('RESERVA_PERDIDA');
+    db.set(cnpj, { c: corpo.p_c, h: corpo.p_h, t: corpo.p_ticket_id, setor: r.setor, encerrar: true, validadoEm: new Date().toISOString() });
     return null;
   }
   if (nome === 'hub_chat_conversa_fixado') {
-    const r = db.get(`${cnpj}:${corpo.p_setor_id}`);
     if (!r?.h) throw erroRpc('RESERVA_PERDIDA');
-    Object.assign(r, { t: corpo.p_ticket_id, fixado: true });
+    Object.assign(r, { t: corpo.p_ticket_id, setor: corpo.p_setor_id, fixado: true, reservaViva: false });
     return null;
   }
-  if (nome === 'hub_chat_conversa_liberar') { db.delete(`${cnpj}:${corpo.p_setor_id}`); return null; }
+  if (nome === 'hub_chat_conversa_liberar') { if (r && !r.h) db.delete(cnpj); else if (r) r.reservaViva = false; return null; }
   if (nome === 'hub_chat_conversa_marcar') { // R2/Achado (0143)
-    const r = db.get(`${cnpj}:${corpo.p_setor_id}`);
     if (r?.h) Object.assign(r, corpo.p_acao === 'encerrado' ? { encerrar: false } : { validadoEm: new Date().toISOString() });
     return null;
   }
@@ -52,7 +53,8 @@ const cliente = {
   urlCanal: (c, h) => `https://app.chatmasterveloz.com/chat/index.html?c=${c}&h=${h}&api=x`,
   abrirConversaCanal: async (a) => { cmv.abertas.push(a); if (cmv.erroAbrir) throw cmv.erroAbrir; return { c: '8', h: H }; },
   lerConfigCanal: async () => ({ ticketId: cmv.ticketId }),
-  fixarSetorTicket: async (t, q) => { cmv.fixacoes.push([t, q]); if (cmv.erroFixar) throw cmv.erroFixar; },
+  lerTicket: async (t) => { cmv.lidos.push(t); return cmv.estado; },
+  fixarSetorTicket: async (t, q, nota) => { cmv.fixacoes.push(nota === undefined ? [t, q] : [t, q, nota]); if (cmv.erroFixar) throw cmv.erroFixar; },
   encerrarTicket: async (t) => { cmv.encerrados.push(t); if (cmv.erroEncerrar) throw cmv.erroEncerrar; }, // R2
 };
 const setores = { listar: async () => { if (cmv.erroListar) throw cmv.erroListar; return cmv.setores; } };
@@ -78,7 +80,7 @@ after(() => server.close());
 const origErr = console.error;
 beforeEach(() => {
   db = new Map(); chamadas = []; logs = []; configurados = [6, 9]; elegivel = true;
-  cmv = { ativo: true, abertas: [], fixacoes: [], encerrados: [], ticketId: 175887, setores: [{ id: 6, nome: 'Financeiro' }, { id: 9, nome: 'Operacional' }, { id: 12, nome: 'RH' }] };
+  cmv = { ativo: true, abertas: [], fixacoes: [], encerrados: [], lidos: [], estado: { status: 'closed', userId: null, queueId: 6 }, ticketId: 175887, setores: [{ id: 6, nome: 'Financeiro' }, { id: 9, nome: 'Operacional' }, { id: 12, nome: 'RH' }] };
   console.error = (m) => logs.push(String(m));
 });
 after(() => { console.error = origErr; });
@@ -127,7 +129,7 @@ test('setores: CMV desligado → 503; CMV fora do ar → 502 com código fixo', 
 test('conversa nova: reserva → abre no CMV SEM telefone e nome "Nome — CPF" → fixa o setor → grava → encerra (R2) → {url}', async () => {
   const r = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
   assert.equal(r.status, 200);
-  assert.equal(r.json.url, `https://app.chatmasterveloz.com/chat/index.html?c=8&h=${H}&api=x`);
+  assert.deepEqual(r.json, { url: `https://app.chatmasterveloz.com/chat/index.html?c=8&h=${H}&api=x`, situacao: 'aqui', setorAtualId: 6 });
   assert.deepEqual(cmv.abertas, [{ nome: 'Ana Teste — CPF 123.456.789-09' }]);
   assert.deepEqual(cmv.fixacoes, [[175887, 6]]);
   assert.deepEqual(cmv.encerrados, [175887]);
@@ -159,13 +161,13 @@ test('falha ao ler ticket/fixar DEPOIS de abrir no CMV: canal fica registrado e 
   cmv.erroFixar = new CmvErro('indisponivel', 'CREDENCIAL_RECUSADA', 401);
   let r = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
   assert.deepEqual([r.status, r.json], [502, { erro: 'CREDENCIAL_RECUSADA' }]);
-  assert.equal(db.get(`${CNPJ}:6`).h, H, 'canal válido não foi descartado');
+  assert.equal(db.get(CNPJ).h, H, 'canal válido não foi descartado');
   assert.equal(chamadas.some((c) => c.nome === 'hub_chat_conversa_liberar'), false);
   cmv.erroFixar = null;
   r = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
   assert.equal(r.status, 200);
   assert.equal(cmv.abertas.length, 1, 'não abriu outra conversa no CMV');
-  assert.equal(db.get(`${CNPJ}:6`).fixado, true);
+  assert.equal(db.get(CNPJ).fixado, true);
   cmv.fixacoes = []; // fixada: abrir de novo não toca mais o CMV
   await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
   assert.equal(cmv.fixacoes.length, 0);
@@ -180,8 +182,28 @@ test('setor retirado da config com conversa viva: abrir devolve a conversa exist
   assert.equal((await req('POST', '/chat/conversa', { corpo: { setorId: 12 } })).status, 400);
 });
 
+test('0144: outro setor com o ticket ENCERRADO → mesma URL, ticket movido com a nota fixa, {situacao:"aqui", setorAtualId:9}', async () => {
+  const a = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
+  cmv.fixacoes = [];
+  const r = await req('POST', '/chat/conversa', { corpo: { setorId: 9 } });
+  assert.deepEqual(r.json, { url: a.json.url, situacao: 'aqui', setorAtualId: 9 });
+  assert.deepEqual(cmv.lidos, [175887]);
+  assert.deepEqual(cmv.fixacoes, [[175887, 9, 'Motorista escolheu este assunto no app.']]);
+  assert.equal(cmv.abertas.length, 1, 'nenhuma entrada nova: um contato só');
+  assert.deepEqual(chamadas.at(-1).corpo, { p_setor_id: 9, p_ticket_id: 175887 }); // setor efetivo gravado
+});
+
+test('0144: outro setor com o ticket em atendimento → 200 com a URL da MESMA conversa, sem mover, situacao em_atendimento', async () => {
+  const a = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
+  cmv.fixacoes = []; cmv.estado = { status: 'open', userId: 4, queueId: 6 };
+  const r = await req('POST', '/chat/conversa', { corpo: { setorId: 9 } });
+  assert.deepEqual([r.status, r.json], [200, { url: a.json.url, situacao: 'em_atendimento', setorAtualId: 6 }]);
+  assert.deepEqual(cmv.fixacoes, []);
+  assert.equal(db.get(CNPJ).reservaViva, false, 'reserva da conta solta');
+});
+
 test('abertura travada por outra requisição além da espera → 409 CONVERSA_EM_ABERTURA', async () => {
-  db.set(`${CNPJ}:6`, {}); // reserva viva de alguém
+  db.set(CNPJ, { reservaViva: true, setor: 6 }); // reserva viva de alguém
   const r = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
   assert.deepEqual([r.status, r.json], [409, { erro: 'CONVERSA_EM_ABERTURA' }]);
   assert.equal(cmv.abertas.length, 0);
@@ -263,7 +285,7 @@ test('reserva perdida no registrar: entrega a conversa de quem registrou primeir
   const orig = db.set.bind(db);
   // outra requisição registra DEPOIS da nossa reserva e ANTES do nosso registrar
   const abrir = cliente.abrirConversaCanal;
-  cliente.abrirConversaCanal = async (a) => { const x = await abrir(a); orig(`${CNPJ}:6`, { c: '8', h: 'ffffffffffffffffffffffffffffffff', t: 1 }); return x; };
+  cliente.abrirConversaCanal = async (a) => { const x = await abrir(a); orig(CNPJ, { c: '8', h: 'ffffffffffffffffffffffffffffffff', t: 1, setor: 6 }); return x; };
   const r = await req('POST', '/chat/conversa', { corpo: { setorId: 6 } });
   cliente.abrirConversaCanal = abrir;
   assert.equal(r.status, 200);

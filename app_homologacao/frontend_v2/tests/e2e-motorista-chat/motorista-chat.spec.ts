@@ -67,6 +67,37 @@ test('tocar num setor faz POST com o setorId e navega para a URL do CMV', async 
   expect(externos[0]).toBe(URL_CMV);
 });
 
+for (const [situacao, texto] of [
+  ['em_atendimento', 'Sua conversa está com a equipe Financeiro. Continue por aqui.'],
+  ['aguardando', 'Sua conversa está aguardando a equipe Financeiro. Continue por aqui.'],
+] as const) {
+  test(`contato único: conversa ${situacao} em outro setor avisa, marca o setor atual e não navega sozinho`, async ({ page }) => {
+    const externos: string[] = [];
+    const posts: unknown[] = [];
+    await stubs(page, externos, posts, { conversaBody: { url: URL_CMV, situacao, setorAtualId: 11 } });
+    await page.goto(`${BASE}/chat`);
+    await page.getByRole('button', { name: /Operação/ }).click();
+    const aviso = page.getByRole('status');
+    await expect(aviso).toContainText(texto);
+    await expect(page.getByRole('button', { name: /Financeiro/ })).toContainText('Conversa aberta aqui');
+    await expect(page.getByRole('button', { name: /Operação/ })).not.toContainText('Conversa aberta aqui');
+    expect(posts).toEqual([{ setorId: 22 }]);
+    expect(externos).toEqual([]);
+    await aviso.getByRole('link', { name: 'Continuar conversa' }).click();
+    await expect.poll(() => externos.length).toBeGreaterThan(0);
+    expect(externos[0]).toBe(URL_CMV);
+  });
+}
+
+test('contato único: situacao "aqui" navega direto, sem aviso', async ({ page }) => {
+  const externos: string[] = [];
+  await stubs(page, externos, [], { conversaBody: { url: URL_CMV, situacao: 'aqui', setorAtualId: 22 } });
+  await page.goto(`${BASE}/chat`);
+  await page.getByRole('button', { name: /Operação/ }).click();
+  await expect.poll(() => externos.length).toBeGreaterThan(0);
+  expect(externos[0]).toBe(URL_CMV);
+});
+
 test('?setor=<id> abre direto, sem toque', async ({ page }) => {
   const externos: string[] = [];
   const posts: unknown[] = [];

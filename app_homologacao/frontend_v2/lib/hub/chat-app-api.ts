@@ -27,14 +27,12 @@ export interface SaudeChat {
 export interface ChatApp {
   cmvDisponivel: boolean;
   setores: SetorChat[];
-  saudacao: string;
   gravadoEm: string | null;
   saude: SaudeChat;
 }
 
 export interface CorpoSalvarChatApp {
   setorIds: number[];
-  saudacao: string;
 }
 
 /** Literais de spec.md §Textos + os tokens do contrato. */
@@ -64,7 +62,9 @@ export class ChatAppApiError extends HubApiError {
     message: string,
     codigo?: string,
     /** Segundos do `Retry-After` (409/429), quando vier legível. */
-    public readonly retryAfter?: number
+    public readonly retryAfter?: number,
+    /** 409 ATENDIMENTO_EM_OUTRA_EQUIPE: onde a conversa está (o backend não a moveu). */
+    public readonly outraEquipe?: { situacao: string; setorAtualId: number | null }
   ) {
     super(status, message, codigo);
     this.name = 'ChatAppApiError';
@@ -81,14 +81,22 @@ export const mensagemChatApp = (body: Record<string, unknown>, status: number): 
 
 const request = criarRequest(
   (status, body, headers) =>
-    new ChatAppApiError(status, mensagemChatApp(body, status), codigoDoErro(body), segundosRetryAfter(headers))
+    new ChatAppApiError(
+      status,
+      mensagemChatApp(body, status),
+      codigoDoErro(body),
+      segundosRetryAfter(headers),
+      typeof body.situacao === 'string'
+        ? { situacao: body.situacao, setorAtualId: Number.isInteger(body.setorAtualId) ? (body.setorAtualId as number) : null }
+        : undefined
+    )
 );
 
 export const obterChatApp = (): Promise<ChatApp> => request<ChatApp>(BASE);
 
-/** O corpo é EXATAMENTE `{ setorIds, saudacao }` (o backend lê por whitelist). */
-export const salvarChatApp = ({ setorIds, saudacao }: CorpoSalvarChatApp): Promise<ChatApp> =>
-  request<ChatApp>(BASE, { method: 'PUT', body: JSON.stringify({ setorIds, saudacao }) });
+/** O corpo é EXATAMENTE `{ setorIds }`: setor de entrada e saudação da conexão ficam só no painel do CMV. */
+export const salvarChatApp = ({ setorIds }: CorpoSalvarChatApp): Promise<ChatApp> =>
+  request<ChatApp>(BASE, { method: 'PUT', body: JSON.stringify({ setorIds }) });
 
 // ── Chamar motorista (docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md F3) ──
 // Permissão `chat_app.chamar_motorista`. O backend abre a conversa da conta×setor e devolve SÓ o ticket.
@@ -100,8 +108,11 @@ export interface SetorChamar {
 
 export interface ChamarMotoristaResposta {
   ticketId: number;
-  /** `true` = a conversa daquela conta×setor já existia (nenhuma entrada nova no CMV). */
+  /** `true` = a conversa do motorista já existia (nenhuma entrada nova no CMV). */
   reutilizada: boolean;
+  /** Contato único: no sucesso a conversa está sempre no setor pedido. */
+  situacao: 'aqui';
+  setorAtualId: number;
 }
 
 export const listarSetoresChamar = (): Promise<{ setores: SetorChamar[] }> =>
@@ -126,12 +137,24 @@ const MENSAGENS_CHAMAR: Record<string, string> = {
 const OCUPADO = new Set(['CMV_OCUPADO', 'HUB_SEM_VAGA', 'CONVERSA_EM_ABERTURA']);
 export const textoOcupado = (s: number) => `Muitas conversas novas agora. Tente de novo em ${s} segundos.`;
 
+/** 409 do contato único: a conversa está com outra equipe e o hub não a move (decisão D2/D5 do operador). */
+export function textoOutraEquipe(situacao: string, nomeSetor: string | undefined): string {
+  const equipe = nomeSetor ? `a equipe ${nomeSetor}` : 'outra equipe';
+  const estado = situacao === 'aguardando' ? 'aguardando' : 'em atendimento';
+  return `Este motorista já está com ${equipe} (${estado}). Transfira pelo CMV se precisar.`;
+}
+
 /**
  * Falha do "chamar" → texto e quantos segundos segurar o botão (0 = não segura).
  * Ocupado sem `Retry-After` legível espera 30 s, o mesmo padrão do app.
+ * `setores` (a lista que o diálogo já carregou) dá o nome do setor atual no 409 ATENDIMENTO_EM_OUTRA_EQUIPE.
  */
-export function erroChamar(e: unknown): { texto: string; esperaSeg: number } {
+export function erroChamar(e: unknown, setores: SetorChamar[] = []): { texto: string; esperaSeg: number } {
   if (!(e instanceof ChatAppApiError)) return { texto: 'Não foi possível chamar o motorista. Tente de novo.', esperaSeg: 0 };
+  if (e.codigo === 'ATENDIMENTO_EM_OUTRA_EQUIPE') {
+    const nome = setores.find((s) => s.id === e.outraEquipe?.setorAtualId)?.nome;
+    return { texto: textoOutraEquipe(e.outraEquipe?.situacao ?? '', nome), esperaSeg: 0 };
+  }
   if (e.codigo && OCUPADO.has(e.codigo)) {
     const s = e.retryAfter ?? 30;
     return { texto: textoOcupado(s), esperaSeg: s };

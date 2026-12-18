@@ -4,7 +4,7 @@
 // stubados com o contrato COMPLETO — tipados pelas interfaces do cliente, para o tsc acusar campo faltando.
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { MENSAGENS_CHAT_APP, textoOcupado, type ChamarMotoristaResposta, type SetorChamar } from '../../lib/hub/chat-app-api';
+import { MENSAGENS_CHAT_APP, textoOcupado, textoOutraEquipe, type ChamarMotoristaResposta, type SetorChamar } from '../../lib/hub/chat-app-api';
 import type { MotoristaDetalhe } from '../../lib/hub/motoristas-dto';
 
 const ID = 4242;
@@ -64,7 +64,7 @@ test.beforeEach(async ({ page }) => {
 
 test('conversa nova: envia {contaMotoristaId, setorId} e mostra o nº do atendimento', async ({ page }) => {
   let corpo: unknown = null;
-  const ok: ChamarMotoristaResposta = { ticketId: 4321, reutilizada: false };
+  const ok: ChamarMotoristaResposta = { ticketId: 4321, reutilizada: false, situacao: 'aqui', setorAtualId: 16 };
   await abrirFicha(page, async (route, c) => {
     corpo = c;
     await json(route, 200, ok);
@@ -76,7 +76,7 @@ test('conversa nova: envia {contaMotoristaId, setorId} e mostra o nº do atendim
 });
 
 test('conversa reutilizada: selo "Conversa já aberta"', async ({ page }) => {
-  const ok: ChamarMotoristaResposta = { ticketId: 99, reutilizada: true };
+  const ok: ChamarMotoristaResposta = { ticketId: 99, reutilizada: true, situacao: 'aqui', setorAtualId: 16 };
   await abrirFicha(page, (route) => json(route, 200, ok));
   const dialogo = await escolherSetorEConfirmar(page);
   await expect(dialogo.getByText('Conversa já aberta')).toBeVisible();
@@ -93,6 +93,15 @@ test('503 CMV_DESLIGADO: texto existente da tela "Chat do app"', async ({ page }
   await abrirFicha(page, (route) => json(route, 503, { erro: 'CMV_DESLIGADO' }));
   const dialogo = await escolherSetorEConfirmar(page);
   await expect(dialogo.getByRole('alert')).toHaveText(MENSAGENS_CHAT_APP.CMV_DESLIGADO);
+});
+
+test('409 ATENDIMENTO_EM_OUTRA_EQUIPE: diz com qual equipe está e não segura o botão', async ({ page }) => {
+  await abrirFicha(page, (route) =>
+    json(route, 409, { erro: 'ATENDIMENTO_EM_OUTRA_EQUIPE', situacao: 'em_atendimento', setorAtualId: 3 })
+  );
+  const dialogo = await escolherSetorEConfirmar(page);
+  await expect(dialogo.getByRole('alert')).toHaveText(textoOutraEquipe('em_atendimento', 'Financeiro'));
+  await expect(dialogo.getByRole('button', { name: 'Chamar motorista' })).toBeEnabled();
 });
 
 test('axe: diálogo aberto sem violação WCAG A/AA', async ({ page }) => {
