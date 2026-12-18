@@ -92,9 +92,10 @@ async function abrirConversa({
     return r;
   }
 
-  // Só o 404 conta como "o CMV não conhece mais este canal" (lerConfigCanal → null). Qualquer outra recusa, 429/5xx
+  // Só o 404 conta como "o CMV não conhece mais este canal": do canal (lerConfigCanal → null) ou do ticket (lerTicket → null,
+  // medido em 18/12: contato apagado no CMV = canal 200 e ticket 404). Qualquer outra recusa, 429/5xx
   // ou corpo ilegível SOBE: descartar é destrutivo (contato e ticket novos, ticket antigo sem vínculo), então na dúvida
-  // o canal fica. HIPÓTESE a medir no deploy: o canal apagado no CMV responde 404.
+  // o canal fica.
   const lerCanal = (conv) => cliente.lerConfigCanal(conv.c, conv.h);
   // Mesma condição em que a RPC abrir deixou a reserva da conta com esta requisição (0144).
   const trocaPendente = (conv) => conv.fixar !== false || conv.setorAtualId !== setorId;
@@ -114,7 +115,11 @@ async function abrirConversa({
       }
       ticketId = cfg.ticketId ?? ticketId;
       if (!ticketId && (!reutilizada || trocar)) throw new CmvErro('negocio', 'CANAL_SEM_TICKET', 0);
-      if (reutilizada && !trocar) await porta.marcar('validado');
+      if (reutilizada && !trocar) {
+        // Achado 18/12: apagar o CONTATO no CMV apaga o ticket, mas o canal segue 200. Só o ticket diz que morreu.
+        if (ticketId && !(await cliente.lerTicket(ticketId))) return null; // guarda:TICKET-APAGADO-REVALIDA
+        await porta.marcar('validado');
+      }
     }
     const feito = (situacao, setorAtualId) => ({ c: conv.c, h: conv.h, ticketId, reutilizada, situacao, setorAtualId });
 
@@ -136,6 +141,7 @@ async function abrirConversa({
     if (!trocar) return feito('aqui', setorId);
 
     const ticket = await cliente.lerTicket(ticketId);
+    if (!ticket) return null; // 404 do ticket (contato apagado no CMV): descarta o canal e entra de novo // guarda:TICKET-APAGADO-TROCA
     const d = decidirTroca(ticket, setorId);
     if (d.acao === 'mover') await cliente.fixarSetorTicket(ticketId, setorId, nota);
     // recusado: vale o setor que o CMV diz (ticket sem setor → fica a intenção gravada)

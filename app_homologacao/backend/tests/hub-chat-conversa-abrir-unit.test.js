@@ -103,7 +103,7 @@ test('Achado: linha antiga (validadoEm null, de antes da 0143) é validada; viva
   linha = { c: '8', h: H, t: 175887, setor: 6, fixado: true, validadoEm: null };
   const r = await abrir();
   assert.equal(r.reutilizada, true);
-  assert.deepEqual(soCmv(), ['ler']);
+  assert.deepEqual(soCmv(), ['ler', 'lerTicket'], 'revalidar confere também o ticket (achado 18/12)');
   assert.deepEqual(ops, ['abrir', ['marcar', 'validado']]);
 });
 
@@ -234,10 +234,9 @@ test('sempreLer (hub): mesmo setor no espelho ainda lê o CMV; ticket aberto em 
   assert.deepEqual(soCmv(), [], 'app no mesmo setor: zero chamadas');
 });
 
-test('fail-closed: GET do ticket falha ou 404 → nenhum updateAPI, nada gravado, reserva solta e o erro sobe', async () => {
+test('fail-closed: GET do ticket falha → nenhum updateAPI, nada gravado, reserva solta e o erro sobe', async () => {
   for (const [erro, estado, codigo] of [
     [new CmvErro('indisponivel', 'CMV_INDISPONIVEL', 503), undefined, 'CMV_INDISPONIVEL'],
-    [null, null, 'TICKET_NAO_ENCONTRADO'],
   ]) {
     pronta(); cmv.length = 0; ops = []; cmv.erroTicket = erro; cmv.estado = estado;
     await assert.rejects(abrir({ setorId: 9 }), (e) => e.codigo === codigo);
@@ -273,4 +272,26 @@ test('troca com canal velho: revalida o canal (1 GET), lê o ticket (1 GET) e mo
   assert.equal(r.setorAtualId, 9);
   assert.deepEqual(soCmv(), ['ler', 'lerTicket', 'fixar']);
   assert.equal(cmv.some((x) => x[0] === 'abrir'), false);
+});
+
+test('Achado 18/12: contato apagado no CMV (canal 200, ticket 404) na TROCA → descarta e entra de novo, sem updateAPI no morto', async () => {
+  pronta(); canais = [H2]; cmv.length = 0; ops = []; logs = []; cmv.estado = null;
+  const r = await abrir({ setorId: 9 });
+  assert.deepEqual([r.reutilizada, r.h, r.situacao], [false, H2, 'aqui']);
+  assert.deepEqual(soCmv(), ['lerTicket', 'abrir', 'ler', 'fixar', 'encerrar']);
+  assert.equal(cmv.some((x) => x[0] === 'fixar' && x[1] === 175887 && x[2] === 9 && x[3]), false, 'nada movido no ticket morto');
+  assert.ok(ops.includes('descartar'));
+  assert.deepEqual(logs, ['[chat-conversa] canal=descartado motivo=cmv_nao_conhece']);
+});
+
+test('Achado 18/12: revalidação no mesmo setor com ticket 404 → descarta e entra de novo; ticket vivo → só marca validado', async () => {
+  pronta({ validadoEm: null }); canais = [H2]; cmv.length = 0; ops = []; cmv.estado = null;
+  const r = await abrir({ setorId: 6 });
+  assert.deepEqual([r.reutilizada, r.h], [false, H2]);
+  assert.deepEqual(soCmv().slice(0, 3), ['ler', 'lerTicket', 'abrir']);
+  pronta({ validadoEm: null }); cmv.length = 0; ops = []; cmv.estado = { status: 'closed', userId: null, queueId: 6 };
+  const vivo = await abrir({ setorId: 6 });
+  assert.equal(vivo.reutilizada, true);
+  assert.deepEqual(soCmv(), ['ler', 'lerTicket']);
+  assert.deepEqual(ops, ['abrir', ['marcar', 'validado']]);
 });
