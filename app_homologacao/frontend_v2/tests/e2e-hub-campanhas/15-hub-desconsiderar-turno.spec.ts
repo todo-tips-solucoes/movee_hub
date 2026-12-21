@@ -27,17 +27,16 @@ test('desconsiderar turno -> aparece com o motivo e o ranking cai -> reativar ->
   // desconsiderar
   await page.getByRole('button', { name: 'Desconsiderar turno' }).click();
   const dlg = page.getByRole('dialog');
-  const confirmar = dlg.getByRole('button', { name: 'Desconsiderar turno' });
+  const confirmar = dlg.getByRole('button', { name: 'Desconsiderar turno', exact: true });
   await expect(confirmar).toBeDisabled();
   await dlg.getByLabel('Dia').fill(dia);
-  await dlg.getByRole('combobox').click();
-  await page.getByRole('option', { name: TURNO_PARAM }).click();
+  await dlg.getByRole('checkbox', { name: TURNO_PARAM }).click();
   await dlg.getByLabel(/Motivo/).fill(MOTIVO);
   const [req] = await Promise.all([
     page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/hub/campanhas/${id}/turnos-desconsiderados`)),
     confirmar.click(),
   ]);
-  expect(req.postDataJSON()).toEqual({ data: dia, periodo: TURNO_PARAM, motivo: MOTIVO });
+  expect(req.postDataJSON()).toEqual({ data: dia, periodos: [TURNO_PARAM], motivo: MOTIVO });
   await expect(dlg).toBeHidden();
 
   const item = page.getByRole('listitem').filter({ hasText: MOTIVO });

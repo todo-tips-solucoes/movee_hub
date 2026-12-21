@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { AlertCircle, CheckCircle2, ImageIcon, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Erro, GrupoSelecao } from '@/components/hub/grupo-selecao';
 import { Input } from '@/components/ui/input';
 import { SelectFiltro } from '@/components/hub/select-filtro';
 import { SeletorCategorias } from '@/components/hub/seletor-categorias';
@@ -42,7 +43,6 @@ import {
 } from '@/lib/hub/campanhas-dto';
 import {
   LIMITES,
-  alternarSelecao,
   centavosParaReais,
   erroFoto,
   fechamentoExtrato,
@@ -65,16 +65,6 @@ const CLASSE_CAMPO =
   'w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/30';
 const CLASSE_INPUT = 'min-h-11 sm:min-h-9';
 
-function Erro({ id, texto }: { id: string; texto?: string }) {
-  if (!texto) return null;
-  return (
-    <p id={id} role="alert" className="flex items-start gap-1.5 text-sm font-medium text-destructive">
-      <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      {texto}
-    </p>
-  );
-}
-
 function Secao({ id, titulo, children, acao }: { id: string; titulo: string; children: React.ReactNode; acao?: React.ReactNode }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3 rounded-lg border bg-card p-4">
@@ -89,47 +79,6 @@ function Secao({ id, titulo, children, acao }: { id: string; titulo: string; chi
   );
 }
 
-/** Multiseleção com "Todas/Todos" (= null) — praça, turno, modal. */
-function GrupoSelecao({
-  legenda,
-  todos,
-  opcoes,
-  valor,
-  onChange,
-  erro,
-  nota,
-}: {
-  legenda: string;
-  todos: string;
-  opcoes: string[];
-  valor: string[] | null;
-  onChange: (v: string[] | null) => void;
-  erro?: string;
-  nota?: React.ReactNode;
-}) {
-  const id = useId();
-  // Itens já escolhidos que sumiram das opções (ex.: rascunho antigo) continuam visíveis.
-  const itens = [...opcoes, ...(valor ?? []).filter((v) => !opcoes.includes(v))];
-  return (
-    <fieldset className="flex flex-col gap-1.5" aria-describedby={erro ? `${id}-erro` : undefined}>
-      <legend className="mb-1 text-sm font-medium">{legenda}</legend>
-      <div className="flex max-h-44 flex-wrap gap-x-4 gap-y-0 overflow-y-auto">
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:min-h-8">
-          <Checkbox checked={valor === null} onCheckedChange={() => onChange(null)} />
-          {todos}
-        </label>
-        {itens.map((o) => (
-          <label key={o} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:min-h-8">
-            <Checkbox checked={valor?.includes(o) ?? false} onCheckedChange={() => onChange(alternarSelecao(valor, o))} />
-            {o}
-          </label>
-        ))}
-      </div>
-      {nota && <p className="text-xs text-muted-foreground">{nota}</p>}
-      <Erro id={`${id}-erro`} texto={erro} />
-    </fieldset>
-  );
-}
 
 function PremioLinha({
   p,

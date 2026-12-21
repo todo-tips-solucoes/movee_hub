@@ -282,24 +282,51 @@ describe('criar / editar / transições', () => {
       assert.equal((await req('POST', '/api/v1/hub/campanhas/abc/turnos-desconsiderados', { json: corpo })).status, 404);
       assert.equal((await req('DELETE', `${URL_}/0`)).status, 404);
     });
-    test('201: RPC com entidade do token (idEmpresa do corpo ignorado), auditoria só com os dados validados', async () => {
-      respostas['rpc/hub_campanha_desconsiderar_turno'] = { campanhaId: 5, turno, alterada: true };
+    const NOVA = 'rpc/hub_campanha_desconsiderar_turnos';
+    const turnoB = { ...turno, id: 4, periodo: 'ALMOCO' };
+    test('201 legado (`periodo`): RPC de lote com [periodo], entidade do token, resposta = objeto único', async () => {
+      respostas[NOVA] = { campanhaId: 5, turnos: [turno], novos: ['JANTAR'], alterada: true };
       const r = await req('POST', URL_, { json: { ...corpo, idEmpresa: 999 } });
       assert.equal(r.status, 201);
       assert.deepEqual(r.body, { id: 3, data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte', criadoPor: 7, criadoEm: '2026-11-20T10:00:00Z' });
-      assert.deepEqual(chamadas[0].body, { p_id_empresa: 6, p_campanha_id: 5, p_data: '2026-11-20', p_periodo: 'JANTAR', p_motivo: 'Chuva forte' });
+      assert.deepEqual(chamadas[0].body, { p_id_empresa: 6, p_campanha_id: 5, p_data: '2026-11-20', p_periodos: ['JANTAR'], p_motivo: 'Chuva forte' });
       assert.equal(auditorias.length, 1);
       assert.equal(auditorias[0].acao, 'campanha.turno_desconsiderado');
-      assert.deepEqual(auditorias[0].detalhes, { data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte' });
+      assert.deepEqual(auditorias[0].detalhes, { data: '2026-11-20', periodos: ['JANTAR'], motivo: 'Chuva forte' });
     });
-    test('alterada=false: 200 sem auditoria', async () => {
-      respostas['rpc/hub_campanha_desconsiderar_turno'] = { campanhaId: 5, turno, alterada: false };
+    test('201 lote (`periodos`): canonizados e sem repetição na RPC; UMA auditoria só com os novos; corpo {turnos}', async () => {
+      respostas[NOVA] = { campanhaId: 5, turnos: [turnoB, turno], novos: ['ALMOCO'], alterada: true };
+      const r = await req('POST', URL_, { json: { data: '2026-11-20', periodos: ['jantar', ' Jantar ', 'almoco'], motivo: 'Chuva forte' } });
+      assert.equal(r.status, 201);
+      assert.deepEqual(chamadas[0].body.p_periodos, ['JANTAR', 'ALMOCO']);
+      assert.equal(chamadas.length, 1);
+      assert.deepEqual(r.body.turnos.map((t) => t.id), [4, 3]);
+      assert.deepEqual(r.body.novos, ['ALMOCO']);
+      assert.equal(auditorias.length, 1);
+      assert.deepEqual(auditorias[0].detalhes, { data: '2026-11-20', periodos: ['ALMOCO'], motivo: 'Chuva forte' });
+    });
+    test('alterada=false: 200 sem auditoria (lote e legado)', async () => {
+      respostas[NOVA] = { campanhaId: 5, turnos: [turno], novos: [], alterada: false };
+      const r = await req('POST', URL_, { json: { ...corpo, periodos: ['JANTAR'], periodo: undefined } });
+      assert.deepEqual([r.status, r.body.turnos.length], [200, 1]);
       assert.equal((await req('POST', URL_, { json: corpo })).status, 200);
+      assert.equal(auditorias.length, 0);
+    });
+    test('422 do lote: periodos vazio, >100, item não-string, item >60', async () => {
+      const casos = [[], Array.from({ length: 101 }, (_, i) => `T${i}`), ['A', 5], ['x'.repeat(61)], ['  '], 'JANTAR'];
+      for (const periodos of casos) {
+        const r = await req('POST', URL_, { json: { data: '2026-11-20', periodos, motivo: 'Chuva forte' } });
+        assert.deepEqual([r.status, r.body], [422, { erro: 'VALIDACAO', campo: 'periodo' }]);
+      }
+      const cem = Array.from({ length: 100 }, (_, i) => `T${i}`);
+      respostas[NOVA] = { campanhaId: 5, turnos: [], novos: [], alterada: false };
+      assert.equal((await req('POST', URL_, { json: { data: '2026-11-20', periodos: cem, motivo: 'Chuva forte' } })).status, 200);
+      assert.equal(chamadas.length, 1);
       assert.equal(auditorias.length, 0);
     });
     test('tokens da RPC viram HTTP', async () => {
       for (const [token, status] of [['TURNO_FORA_DA_CAMPANHA', 422], ['MOTIVO_INVALIDO', 422], ['CAMPANHA_SITUACAO_INVALIDA', 409], ['CAMPANHA_NAO_ENCONTRADA', 404]]) {
-        respostas['rpc/hub_campanha_desconsiderar_turno'] = rpcErr(token);
+        respostas[NOVA] = rpcErr(token);
         const r = await req('POST', URL_, { json: corpo });
         assert.deepEqual([r.status, r.body], [status, { erro: token }]);
       }
