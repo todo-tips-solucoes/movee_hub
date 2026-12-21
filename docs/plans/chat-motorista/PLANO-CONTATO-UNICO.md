@@ -155,3 +155,13 @@ Refix hoje (caminhos flag/trocaAutomatica) ignora status: passa a exigir `pendin
 Achado 17/12: setor Super Entregador (83) tem 1 usuária (Jaqueline, admin); conexão 161 agora sem setor de entrada e sem saudação (rollback: setor 6 + saudação "Seja bem vindo. \nComo podemos te ajudar?").
 
 **Decidido (17/12):** D5 = NÃO mover ticket Aguardando sem dono em outro setor (app avisa "Sua conversa está aguardando a equipe X"; hub recusa com 409). "Retornar ao mesmo atendente" está DESLIGADO nos setores 6/9/83 e deve permanecer assim → encerrado pode ter o setor trocado por updateAPI (teste 4). Regra final de troca: só `closed`, ou ticket no setor pedido (nada a fazer); `open`, `pending` (com ou sem dono) em outro setor = não move. Refix do webhook: só `pending` sem setor (reabertura).
+
+## 20/12 — "Chamar motorista" deixa o atendimento em Aguardando
+
+**Pedido do operador:** quando a equipe chama pelo hub, o atendimento deve aparecer em **Aguardando** no setor escolhido, para alguém aceitar e escrever. Antes, toda entrada nova era encerrada (R2), e a equipe precisava clicar em Reabrir.
+
+- **Hub (`equipe`):** entrada nova não é encerrada. O `updateAPI` leva `status:'pending'`, `userId:null` e a nota fixa na MESMA chamada da fixação do setor. Um ticket encerrado, no setor ou movido para ele, reabre do mesmo jeito. Aguardando ou em atendimento no próprio setor: nada muda (só o GET), e a resposta diz `emAtendimento`.
+- **App do motorista:** sem mudança. A entrada segue encerrada, e a troca de encerrado segue encerrada.
+- **Consequência da trava D5:** enquanto ninguém aceita, o ticket fica em Aguardando sem dono no setor chamado. Outro setor (hub ou app) recebe a recusa `aguardando` até a equipe aceitar e encerrar.
+- **Chamadas ao CMV por clique no hub:** entrada nova caiu de 4 para 3. Conversa existente: 1 GET, mais 1 `updateAPI` só quando reabre ou move.
+- **Janela conhecida (ms):** entre o GET e o `updateAPI`, um aceite seria desfeito pelo `userId:null`. O webhook mede (`corrida=movido_com_dono`).

@@ -347,6 +347,16 @@ test('fixarSetorTicket com nota: vai em notaDeTransferencia (aparada, até 1000)
   assert.deepEqual(corpos[2], { ticketId: '175887', queueId: '9' });
 });
 
+test('fixarSetorTicket aguardando (hub, 20/12): mesma chamada leva status pending e userId null; sem a opção, não vão', async () => {
+  const corpos = [];
+  const { c } = cliente({ env: ENV2, fetchImpl: async (u, o) => { corpos.push(JSON.parse(o.body)); return resp(200, {}); } });
+  await c.fixarSetorTicket(175887, 9, 'Nota fixa.', { aguardando: true });
+  await c.fixarSetorTicket(175887, 9, undefined, { aguardando: false });
+  assert.equal(corpos.length, 2, 'uma chamada só por fixação');
+  assert.deepEqual(corpos[0], { ticketId: '175887', queueId: '9', notaDeTransferencia: 'Nota fixa.', status: 'pending', userId: null });
+  assert.deepEqual(corpos[1], { ticketId: '175887', queueId: '9' });
+});
+
 test('lerTicket: GET /api/tickets/{id} AUTENTICADO → só {status,userId,queueId}; 404 → null; nada do corpo vai a log', async () => {
   const vistas = [];
   const log = espiaoLog();

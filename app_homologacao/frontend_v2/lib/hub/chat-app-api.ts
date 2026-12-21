@@ -113,6 +113,8 @@ export interface ChamarMotoristaResposta {
   /** Contato único: no sucesso a conversa está sempre no setor pedido. */
   situacao: 'aqui';
   setorAtualId: number;
+  /** `true` = no setor pedido o atendimento já está com alguém; `false` = em Aguardando, para a equipe aceitar. */
+  emAtendimento?: boolean;
 }
 
 export const listarSetoresChamar = (): Promise<{ setores: SetorChamar[] }> =>

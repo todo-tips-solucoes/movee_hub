@@ -1,8 +1,8 @@
 'use client';
 
 // Chamar motorista pelo hub (docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md, F3 + revisão R1–R3).
-// O backend abre a conversa da conta×setor no Chat Master Veloz, encerra o atendimento e devolve só o
-// nº dele; o atendente abre esse atendimento no CMV, clica em Reabrir e escreve. A página-mãe só
+// O backend abre a conversa da conta no Chat Master Veloz e deixa o atendimento em Aguardando no setor
+// (operador, 20/12), devolvendo só o nº dele; o atendente aceita no CMV e escreve. A página-mãe só
 // renderiza isto com `chat_app.chamar_motorista`. Sem link para o painel do CMV: a URL não é documentada.
 //
 // Vocabulário herdado: "Abrindo…" e "Muitas conversas novas agora…" (app do motorista,
@@ -133,7 +133,9 @@ export function ChamarMotorista({ contaMotoristaId }: { contaMotoristaId: number
                   {resultado.reutilizada && <Badge variant="secondary">Conversa já aberta</Badge>}
                 </p>
                 <p className="text-muted-foreground">
-                  Abra o atendimento no Chat Master Veloz, clique em Reabrir e escreva para o motorista.
+                  {resultado.emAtendimento
+                    ? 'Ele já está em atendimento com alguém deste setor no Chat Master Veloz.'
+                    : 'Ele está em Aguardando no setor escolhido: aceite no Chat Master Veloz e escreva para o motorista.'}
                 </p>
               </div>
             ) : erroSetores ? (

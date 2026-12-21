@@ -308,9 +308,11 @@ function criarClienteCmv({ env = process.env, fetchImpl = fetch, httpsRequest = 
 
     // Só ticketId e queueId (o resto do ticket não muda); avisa o webhook com origemDoEvento "api". `nota`: texto curto
     // FIXO sem dado pessoal, mostrado à equipe como nota de transferência (campo `notaDeTransferencia`, até 1000).
-    async fixarSetorTicket(ticketId, queueId, nota) {
+    // `aguardando` (a equipe chamou pelo hub): na MESMA chamada, o ticket vai para a fila Aguardando do setor, sem atendente.
+    async fixarSetorTicket(ticketId, queueId, nota, { aguardando = false } = {}) {
       const corpo = { ticketId: String(ticketId), queueId: String(queueId) };
       if (typeof nota === 'string' && nota.trim()) corpo.notaDeTransferencia = nota.trim().slice(0, 1000);
+      if (aguardando) Object.assign(corpo, { status: 'pending', userId: null });
       await chamar('fixarSetorTicket', 'POST', '/api/tickets/updateAPI', corpo);
     },
 

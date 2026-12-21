@@ -7,8 +7,10 @@
  *   { abrir(), registrar({c,h}), fixado(ticketId, setorEfetivo), liberar(), marcar('encerrado'|'validado'), descartar(h) }
  *
  * Entrada nova (conta sem conversa): reserva → entrada SEM telefone (R1) → registrar → ler canal → fixar setor → gravar
- * → ENCERRAR (R2). Conversa existente em OUTRO setor: lerTicket → decidirTroca → updateAPI só em 'mover' → grava o setor
- * efetivo. Mesmo setor com canal validado: 0 chamadas ao CMV. Canal que o CMV não conhece mais: descarta e entra de novo.
+ * → ENCERRAR (R2, só o app). Conversa existente em OUTRO setor: lerTicket → decidirTroca → updateAPI só em 'mover' → grava
+ * o setor efetivo. Mesmo setor com canal validado: 0 chamadas ao CMV. Canal que o CMV não conhece mais: descarta e entra de novo.
+ * `equipe` (hub "Chamar motorista", operador 20/12): lê sempre o ticket no CMV e o deixa em AGUARDANDO no setor, sem atendente
+ * — entrada nova não é encerrada e ticket encerrado (no setor ou movido para ele) reabre na mesma chamada do updateAPI.
  * O `h` é credencial: nunca vai a log; quem chama decide se o devolve (só o app, ao dono).
  */
 'use strict';
@@ -61,7 +63,8 @@ function criarTetoEntradas(max, janelaMs, agora = Date.now) {
 /**
  * Regra de troca de setor (operador, 17/12 — sem exceção; "Retornar ao mesmo atendente" desligado em todos os setores).
  * ticket = cliente.lerTicket() → { acao: 'nada'|'mover'|'recusar', situacao: 'aqui'|'em_atendimento'|'aguardando' }.
- *   no setor pedido → nada · encerrado → mover (segue encerrado) · aberto, ou aguardando com dono → recusar em_atendimento
+ *   no setor pedido → nada · encerrado → mover (app: segue encerrado; equipe: reabre em Aguardando)
+ *   · aberto, ou aguardando com dono → recusar em_atendimento
  *   · sem setor e sem dono → mover · aguardando sem dono em outro setor → recusar aguardando (D5).
  *   Ticket desconhecido (null) → erro: nada se move (fail-closed).
  */
@@ -76,11 +79,12 @@ function decidirTroca(ticket, setorPedido) {
 }
 
 /**
- * → { c, h, ticketId, reutilizada, situacao, setorAtualId }. `nota` = texto fixo (sem dado pessoal) da transferência.
+ * → { c, h, ticketId, reutilizada, situacao, setorAtualId, emAtendimento } (emAtendimento: no setor pedido, já com alguém).
+ * `nota` = texto fixo (sem dado pessoal) da transferência.
  * Erros: ErroAbertura (CONVERSA_EM_ABERTURA, HUB_SEM_VAGA), CmvErro (CMV), erro da RPC.
  */
 async function abrirConversa({
-  porta, cliente, setorId, nota, dormir, sempreLer = false, podeEntrar = () => ({ ok: true, retryAfter: 0 }), agora = Date.now, log = console,
+  porta, cliente, setorId, nota, dormir, equipe = false, podeEntrar = () => ({ ok: true, retryAfter: 0 }), agora = Date.now, log = console,
 }) {
   async function esperarLivre() {
     let r = await porta.abrir();
@@ -103,8 +107,8 @@ async function abrirConversa({
   // null = o CMV não conhece mais este canal (reaproveitado).
   async function concluir(conv, reutilizada) {
     let ticketId = conv.ticketId ?? null;
-    // sempreLer (hub): o setor gravado no hub é espelho; a equipe só recebe 'aqui' com o CMV confirmando.
-    const trocar = reutilizada && (trocaPendente(conv) || sempreLer);
+    // equipe (hub): o setor gravado no hub é espelho; a equipe só recebe 'aqui' com o CMV confirmando.
+    const trocar = reutilizada && (trocaPendente(conv) || equipe);
     const validadoEm = Date.parse(conv.validadoEm ?? '');
     const revalidar = reutilizada && !(validadoEm > agora() - REVALIDAR_APOS_MS);
     if (!reutilizada || revalidar || conv.fixar !== false || (trocar && !ticketId)) {
@@ -121,10 +125,12 @@ async function abrirConversa({
         await porta.marcar('validado');
       }
     }
-    const feito = (situacao, setorAtualId) => ({ c: conv.c, h: conv.h, ticketId, reutilizada, situacao, setorAtualId });
+    const feito = (situacao, setorAtualId, emAtendimento = false) => ({
+      c: conv.c, h: conv.h, ticketId, reutilizada, situacao, setorAtualId, emAtendimento,
+    });
 
     if (!reutilizada) { // entrada nova: o ticket acabou de nascer pela página de entrada
-      await cliente.fixarSetorTicket(ticketId, setorId);
+      await cliente.fixarSetorTicket(ticketId, setorId, equipe ? nota : undefined, { aguardando: equipe });
       await porta.fixado(ticketId, setorId);
       if (conv.encerrar) {
         // Só na MESMA requisição da entrada: re-tentar depois pode encerrar um atendimento em que o motorista ou o
@@ -143,12 +149,17 @@ async function abrirConversa({
     const ticket = await cliente.lerTicket(ticketId);
     if (!ticket) return null; // 404 do ticket (contato apagado no CMV): descarta o canal e entra de novo // guarda:TICKET-APAGADO-TROCA
     const d = decidirTroca(ticket, setorId);
-    if (d.acao === 'mover') await cliente.fixarSetorTicket(ticketId, setorId, nota);
+    // equipe: encerrado já no setor pedido também volta para Aguardando (a equipe chamou para atender) // guarda:EQUIPE-REABRE
+    const reabrir = equipe && d.acao === 'nada' && ticket.status === 'closed';
+    // ponytail: entre o GET e o updateAPI (ms) alguém pode aceitar o ticket e o userId:null o devolveria à fila; o webhook
+    // mede (corrida=movido_com_dono). Fechar a janela exigiria condição no próprio CMV, que a API não oferece.
+    if (d.acao === 'mover' || reabrir) await cliente.fixarSetorTicket(ticketId, setorId, nota, { aguardando: equipe });
     // recusado: vale o setor que o CMV diz (ticket sem setor → fica a intenção gravada)
     const efetivo = d.acao === 'recusar' ? (ticket.queueId ?? conv.setorAtualId) : setorId;
     await porta.fixado(ticketId, efetivo);
     if (d.acao === 'recusar') log.info(`[chat-conversa] troca=recusada situacao=${d.situacao}`);
-    return feito(efetivo === setorId ? 'aqui' : d.situacao, efetivo);
+    const comAlguem = d.acao === 'nada' && !reabrir && !(ticket.status === 'pending' && ticket.userId === null);
+    return feito(efetivo === setorId ? 'aqui' : d.situacao, efetivo, comAlguem);
   }
 
   // Conversa existente: se esta requisição segura a reserva da conta, falha a solta (o próximo toque não espera 45 s).
@@ -183,7 +194,7 @@ async function abrirConversa({
       if (!feito) throw e;
       return feito;
     }
-    return concluir({ ...canal, fixar: true, encerrar: true }, false);
+    return concluir({ ...canal, fixar: true, encerrar: !equipe }, false); // guarda:EQUIPE-NAO-ENCERRA
   }
 
   for (let volta = 0; ; volta += 1) {
