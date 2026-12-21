@@ -9,7 +9,8 @@
  *
  * "Chamar motorista" (docs/plans/chat-motorista/PLANO-CHAMAR-MOTORISTA.md, F2/R3): GET /setores-chamar e POST /chamar,
  * permissão chat_app.chamar_motorista. Abre (ou reaproveita e troca o setor de) a conversa ÚNICA da conta pela MESMA
- * rotina do app (lib/chat-conversa-abrir), encerra a entrada (R2) e devolve só o ticketId; ticket com outra equipe → 409. Resposta, log e auditoria NUNCA levam
+ * rotina do app (lib/chat-conversa-abrir), deixa o ticket em Aguardando no setor (20/12; o app segue encerrando a entrada)
+ * e devolve só o ticketId e se ele já está com alguém do setor; ticket com outra equipe → 409. Resposta, log e auditoria NUNCA levam
  * h, URL do canal, nome, telefone ou CPF.
  */
 
@@ -205,14 +206,14 @@ function criarRouterChatApp({
         return res.status(422).json({ erro: 'SETOR_NAO_PERMITIDO' });
       }
       const nota = `Equipe chamou o motorista pelo hub para o setor ${setor.nome}.`; // fixo, sem dado pessoal
-      const conv = await abrirConversa({ porta, cliente, setorId, nota, dormir, sempreLer: true, podeEntrar, log });
-      const { situacao, setorAtualId } = conv;
+      const conv = await abrirConversa({ porta, cliente, setorId, nota, dormir, equipe: true, podeEntrar, log });
+      const { situacao, setorAtualId, emAtendimento } = conv;
       if (situacao !== 'aqui') { // ticket com outra equipe: não move (trava 17/12)
         await auditarResultado('ATENDIMENTO_EM_OUTRA_EQUIPE', { situacao, setorAtualId });
         return res.status(409).json({ erro: 'ATENDIMENTO_EM_OUTRA_EQUIPE', situacao, setorAtualId });
       }
       await auditarResultado(conv.reutilizada ? 'reutilizada' : 'aberta', { setorAtualId });
-      return res.json({ ticketId: conv.ticketId, reutilizada: conv.reutilizada, situacao, setorAtualId });
+      return res.json({ ticketId: conv.ticketId, reutilizada: conv.reutilizada, situacao, setorAtualId, emAtendimento });
     } catch (e) {
       const c = classificarErroChamar(e);
       if (c) await auditarResultado(c[1]);

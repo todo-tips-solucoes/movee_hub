@@ -45,10 +45,20 @@ describe('ChamarMotorista', () => {
     fireEvent.click(confirmar());
     const ok = await screen.findByRole('status');
     expect(ok).toHaveTextContent('Atendimento nº 4321 aberto no Chat Master Veloz.');
-    expect(ok).toHaveTextContent('Abra o atendimento no Chat Master Veloz, clique em Reabrir e escreva para o motorista.');
+    expect(ok).toHaveTextContent('Ele está em Aguardando no setor escolhido: aceite no Chat Master Veloz e escreva para o motorista.');
     expect(screen.queryByText('Conversa já aberta')).toBeNull();
     expect(mockChamar).toHaveBeenCalledWith({ contaMotoristaId: 7, setorId: 16 });
     expect(ok.querySelector('a')).toBeNull(); // sem link para o painel do CMV
+  });
+
+  it('atendimento já com alguém do setor: diz isso em vez de mandar aceitar', async () => {
+    mockChamar.mockResolvedValue({ ticketId: 99, reutilizada: true, emAtendimento: true });
+    render(<ChamarMotorista contaMotoristaId={7} />);
+    await abrirEEscolher();
+    fireEvent.click(confirmar());
+    const ok = await screen.findByRole('status');
+    expect(ok).toHaveTextContent('Ele já está em atendimento com alguém deste setor no Chat Master Veloz.');
+    expect(ok).not.toHaveTextContent('Aguardando');
   });
 
   it('conversa reutilizada: selo "Conversa já aberta"', async () => {

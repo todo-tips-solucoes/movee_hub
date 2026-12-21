@@ -45,7 +45,13 @@ const cliente = {
   abrirConversaCanal: async (a) => { cmvChamadas.push(['abrir', a]); if (erroEntrada) throw erroEntrada; return { c: '8', h: H }; },
   lerConfigCanal: async () => { cmvChamadas.push(['ler']); return { ticketId: 175887 }; },
   lerTicket: async (t) => { cmvChamadas.push(['lerTicket', t]); if (estadoTicket instanceof Error) throw estadoTicket; return estadoTicket; },
-  fixarSetorTicket: async (t, q, nota) => { cmvChamadas.push(nota === undefined ? ['fixar', t, q] : ['fixar', t, q, nota]); },
+  fixarSetorTicket: async (t, q, nota, o) => {
+    cmvChamadas.push([...(nota === undefined ? ['fixar', t, q] : ['fixar', t, q, nota]), ...(o?.aguardando ? ['aguardando'] : [])]);
+    // espelha o CMV: o setor muda; com aguardando, o ticket vai para Aguardando sem dono
+    if (estadoTicket && !(estadoTicket instanceof Error)) {
+      estadoTicket = { ...estadoTicket, queueId: q, ...(o?.aguardando ? { status: 'pending', userId: null } : {}) };
+    }
+  },
   encerrarTicket: async (t) => { cmvChamadas.push(['encerrar', t]); },
   urlCanal: (c, h) => `https://app.chatmasterveloz.com/chat/index.html?c=${c}&h=${h}`,
 };
@@ -230,12 +236,15 @@ test('setores-chamar: configurados ∩ atuais no CMV, com o nome atual (sem a pe
   assert.deepEqual([r.status, r.body], [200, { setores: [{ id: 16, nome: 'Financeiro' }, { id: 3, nome: 'Cadastro' }] }]);
 });
 
-test('chamar: conversa nova → 200 {ticketId, reutilizada:false}; entrada SEM telefone, setor fixado e ticket ENCERRADO (R3)', async () => {
+test('chamar: conversa nova → 200 {ticketId, reutilizada:false}; entrada SEM telefone, setor fixado com a nota e ticket em AGUARDANDO (20/12)', async () => {
   permissoes = new Set([CHAMAR]);
   const r = await POST({ contaMotoristaId: 7, setorId: 3 });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { ticketId: 175887, reutilizada: false, situacao: 'aqui', setorAtualId: 3 });
-  assert.deepEqual(cmvChamadas, [['abrir', { nome: 'Ana Teste — CPF 123.456.789-09' }], ['ler'], ['fixar', 175887, 3], ['encerrar', 175887]]);
+  assert.deepEqual(r.body, { ticketId: 175887, reutilizada: false, situacao: 'aqui', setorAtualId: 3, emAtendimento: false });
+  assert.deepEqual(cmvChamadas, [
+    ['abrir', { nome: 'Ana Teste — CPF 123.456.789-09' }], ['ler'],
+    ['fixar', 175887, 3, 'Equipe chamou o motorista pelo hub para o setor Cadastro.', 'aguardando'],
+  ], 'a equipe chamou para atender: nunca encerra a entrada');
   // nunca h, URL do canal, nome, telefone ou CPF na resposta nem na auditoria
   const aud = auditorias();
   assert.equal(aud.length, 1);
@@ -256,7 +265,7 @@ test('chamar: conversa existente → 200 reutilizada:true, só LÊ o ticket no C
   cmvChamadas = [];
   for (let i = 0; i < 3; i += 1) {
     const r = await POST({ contaMotoristaId: 7, setorId: 3 });
-    assert.deepEqual([r.status, r.body], [200, { ticketId: 175887, reutilizada: true, situacao: 'aqui', setorAtualId: 3 }]);
+    assert.deepEqual([r.status, r.body], [200, { ticketId: 175887, reutilizada: true, situacao: 'aqui', setorAtualId: 3, emAtendimento: false }]);
   }
   assert.deepEqual(cmvChamadas, [['lerTicket', 175887], ['lerTicket', 175887], ['lerTicket', 175887]], 'só leitura, zero updateAPI');
   assert.equal((await POST({ contaMotoristaId: 8, setorId: 3 })).status, 200, 'a 2ª vaga do minuto segue livre');
@@ -314,14 +323,15 @@ test('chamar: abertura concorrente que não termina → 409 CONVERSA_EM_ABERTURA
   assert.ok(Number(r.headers['retry-after']) > 0);
 });
 
-test('chamar 0144: setor diferente com o ticket ENCERRADO → move com a nota fixa e 200 {situacao:"aqui", setorAtualId}', async () => {
+test('chamar 0144: setor diferente com o ticket ENCERRADO → move com a nota fixa, reabre em Aguardando e 200 {situacao:"aqui", setorAtualId}', async () => {
   permissoes = new Set([CHAMAR]);
   cfg.setorIds = [3, 16];
   await POST({ contaMotoristaId: 7, setorId: 3 });
-  cmvChamadas = [];
+  cmvChamadas = []; estadoTicket = { status: 'closed', userId: 5, queueId: 3 }; // a equipe do Cadastro encerrou
   const r = await POST({ contaMotoristaId: 7, setorId: 16 });
-  assert.deepEqual([r.status, r.body], [200, { ticketId: 175887, reutilizada: true, situacao: 'aqui', setorAtualId: 16 }]);
-  assert.deepEqual(cmvChamadas, [['lerTicket', 175887], ['fixar', 175887, 16, 'Equipe chamou o motorista pelo hub para o setor Financeiro.']]);
+  assert.deepEqual([r.status, r.body], [200, { ticketId: 175887, reutilizada: true, situacao: 'aqui', setorAtualId: 16, emAtendimento: false }]);
+  assert.deepEqual(cmvChamadas, [['lerTicket', 175887], ['fixar', 175887, 16, 'Equipe chamou o motorista pelo hub para o setor Financeiro.', 'aguardando']]);
+  assert.deepEqual(estadoTicket, { status: 'pending', userId: null, queueId: 16 });
 });
 
 test('chamar 0144: ticket com outra equipe (em atendimento / aguardando) → 409 ATENDIMENTO_EM_OUTRA_EQUIPE, sem mover, auditado', async () => {
@@ -358,4 +368,24 @@ test('chamar: corpo inválido → 400 VALIDACAO sem RPC', async () => {
     assert.deepEqual([r.status, r.body], [400, { erro: 'VALIDACAO' }], JSON.stringify(c));
   }
   assert.equal(ordem.length, 0);
+});
+
+test('chamar 20/12: chamada sem aceite deixa Aguardando sem dono → outro setor recebe 409 aguardando (trava D5), sem updateAPI', async () => {
+  permissoes = new Set([CHAMAR]);
+  cfg.setorIds = [3, 16];
+  await POST({ contaMotoristaId: 7, setorId: 3 });
+  assert.deepEqual(estadoTicket, { status: 'pending', userId: null, queueId: 3 });
+  cmvChamadas = [];
+  const r = await POST({ contaMotoristaId: 7, setorId: 16 });
+  assert.deepEqual([r.status, r.body], [409, { erro: 'ATENDIMENTO_EM_OUTRA_EQUIPE', situacao: 'aguardando', setorAtualId: 3 }]);
+  assert.deepEqual(cmvChamadas, [['lerTicket', 175887]]);
+});
+
+test('chamar 20/12: ticket já com atendente no MESMO setor → 200 emAtendimento:true, sem updateAPI', async () => {
+  permissoes = new Set([CHAMAR]);
+  await POST({ contaMotoristaId: 7, setorId: 3 });
+  cmvChamadas = []; estadoTicket = { status: 'open', userId: 5, queueId: 3 };
+  const r = await POST({ contaMotoristaId: 7, setorId: 3 });
+  assert.deepEqual([r.status, r.body], [200, { ticketId: 175887, reutilizada: true, situacao: 'aqui', setorAtualId: 3, emAtendimento: true }]);
+  assert.deepEqual(cmvChamadas, [['lerTicket', 175887]]);
 });
