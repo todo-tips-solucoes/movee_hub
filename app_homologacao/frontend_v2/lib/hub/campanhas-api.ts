@@ -81,7 +81,7 @@ const CAMPO_EXTRATO: Record<string, string> = {
   dataPremio: 'A data do prêmio precisa estar entre o início da campanha e 365 dias depois do fim.',
   descarteTurnoMin: 'O descarte vai de 0 a 60 minutos (0 = não descarta).',
   data: 'Escolha uma data válida.',
-  periodo: 'Escolha o turno (até 60 caracteres).',
+  periodo: 'Escolha ao menos um turno (até 60 caracteres cada).',
   motivoTurno: 'Informe o motivo, de 3 a 200 caracteres.',
   visivel: 'Valor de visibilidade inválido. Atualize a página e tente de novo.',
 };
@@ -171,14 +171,18 @@ export async function alterarDataPremio(id: number, dataPremio: string | null): 
   await request<unknown>(`${BASE}/${id}/data-premio`, { method: 'PATCH', body: JSON.stringify({ dataPremio }) });
 }
 
-/** Tira o par (dia, turno) do ranking de TODOS os participantes; o ranking é recalculado na hora. */
-export async function desconsiderarTurno(
+/** Tira os pares (dia, turno) do ranking de TODOS os participantes; o ranking é recalculado na hora. */
+export async function desconsiderarTurnos(
   id: number,
-  corpo: { data: string; periodo: string; motivo: string }
-): Promise<TurnoDesconsiderado> {
-  return parseTurnoDesconsiderado(
-    await request<unknown>(`${BASE}/${id}/turnos-desconsiderados`, { method: 'POST', body: JSON.stringify(corpo) })
-  );
+  corpo: { data: string; periodos: string[]; motivo: string }
+): Promise<{ turnos: TurnoDesconsiderado[]; novos: string[] }> {
+  const r = await request<{ turnos?: unknown; novos?: unknown }>(`${BASE}/${id}/turnos-desconsiderados`, {
+    method: 'POST',
+    body: JSON.stringify(corpo),
+  });
+  if (!Array.isArray(r?.turnos)) throw new TypeError('Turnos desconsiderados inválido: shape sem turnos');
+  const novos = Array.isArray(r.novos) ? r.novos.filter((x): x is string => typeof x === 'string') : [];
+  return { turnos: r.turnos.map(parseTurnoDesconsiderado), novos };
 }
 
 /** Devolve o turno ao ranking (só enquanto a campanha não fechou). */

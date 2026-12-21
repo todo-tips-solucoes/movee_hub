@@ -80,17 +80,27 @@ function dataPremioNaFaixa(data, ini, fim) {
   return d !== null && i !== null && f !== null && d >= i && d <= f + 365 * 86400000;
 }
 
-/** Desconsiderar turno (0134): `{data, periodo, motivo}`; mesmos limites do banco (período 1..60 canonizado, motivo 3..200). */
+/**
+ * Desconsiderar turnos (0134/0145): `{data, periodos, motivo}`; mesmos limites do banco (1..100 turnos de 1..60
+ * canonizados, sem repetição; motivo 3..200). `periodo` (string) é o formato legado: vira `[periodo]` com `legado:true`.
+ */
 function validarTurnoDesconsiderado(corpo) {
   const b = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
   if (dataReal(b.data) === null) return falha('data');
-  if (typeof b.periodo !== 'string') return falha('periodo');
-  const periodo = canonizar(b.periodo);
-  if (tam(periodo) < 1 || tam(periodo) > 60) return falha('periodo');
+  const legado = b.periodos === undefined;
+  const bruto = legado ? [b.periodo] : b.periodos;
+  if (!Array.isArray(bruto) || bruto.length < 1 || bruto.length > 100) return falha('periodo');
+  const periodos = [];
+  for (const item of bruto) {
+    if (typeof item !== 'string') return falha('periodo');
+    const c = canonizar(item);
+    if (tam(c) < 1 || tam(c) > 60) return falha('periodo');
+    if (!periodos.includes(c)) periodos.push(c);
+  }
   if (typeof b.motivo !== 'string') return falha('motivoTurno');
   const motivo = b.motivo.trim();
   if (tam(motivo) < 3 || tam(motivo) > 200) return falha('motivoTurno');
-  return { ok: true, dados: { data: b.data, periodo, motivo } };
+  return { ok: true, dados: { data: b.data, periodos, motivo, legado } };
 }
 
 /** null/undefined = todos; senão 1..50 itens de 1..120 caracteres, canonizados e sem repetição. */

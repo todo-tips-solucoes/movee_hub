@@ -34,7 +34,7 @@ import {
   obterCampanha,
   obterRanking,
   alterarDataPremio,
-  desconsiderarTurno,
+  desconsiderarTurnos,
   obterOpcoes,
   reativarTurno,
   obterVencedores,
@@ -773,9 +773,12 @@ export default function CampanhaDetalhePage() {
         dataInicio={c.dataInicio}
         dataFim={c.dataFim}
         turnos={c.turnos ?? turnosOpcoes}
+        jaDesconsiderados={c.turnosDesconsiderados}
         onConfirmar={async (corpo) => {
-          await desconsiderarTurno(c.id, corpo);
-          toast.success('Turno desconsiderado. O ranking foi recalculado.');
+          // conta o que o banco gravou (`novos`), não o que foi pedido: outro usuário pode ter desconsiderado antes
+          const n = (await desconsiderarTurnos(c.id, corpo)).novos.length;
+          if (n === 0) toast.info('Esses turnos já estavam desconsiderados. Nada mudou.');
+          else toast.success(`${n === 1 ? '1 turno desconsiderado' : `${n} turnos desconsiderados`}. O ranking foi recalculado.`);
           setDesconsiderando(false);
           setVersaoRanking((v) => v + 1);
           carregar();

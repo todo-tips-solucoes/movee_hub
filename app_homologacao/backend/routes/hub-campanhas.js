@@ -219,18 +219,22 @@ router.patch('/:id/data-premio', ...rota('PATCH /:id/data-premio', 'campanhas.ge
   return res.status(200).json({ id, dataPremio: data });
 }, { escrita: true }));
 
-// Desconsiderar o turno (dia + período) de TODA a campanha em andamento (0134). A RPC valida situação/faixa/turno,
-// grava e recalcula na mesma transação; reativar apaga a linha. `alterada:false` = já estava assim: sem trilha falsa.
+// Desconsiderar turnos (dia + períodos, em lote) de TODA a campanha em andamento (0134/0145). A RPC valida situação/faixa/
+// turnos, grava e recalcula UMA vez na mesma transação; reativar apaga a linha. `alterada:false` = nada novo: sem trilha falsa.
+// Corpo legado `periodo` (string) segue aceito e responde o objeto único de antes (front antigo entre os deploys).
 router.post('/:id/turnos-desconsiderados', ...rota('POST /:id/turnos-desconsiderados', 'campanhas.gerir', async (ctx, req, res) => {
   if (!idValido(req.params.id)) return naoEncontrada(res);
   const v = dto.validarTurnoDesconsiderado(req.body);
   if (!v.ok) return validacao(res, v.campo, v.token);
   const id = Number(req.params.id);
-  const r = await rpc('hub_campanha_desconsiderar_turno', {
-    p_id_empresa: ctx.entidadeAtiva, p_campanha_id: id, p_data: v.dados.data, p_periodo: v.dados.periodo, p_motivo: v.dados.motivo,
+  const { data, periodos, motivo, legado } = v.dados;
+  const r = await rpc('hub_campanha_desconsiderar_turnos', {
+    p_id_empresa: ctx.entidadeAtiva, p_campanha_id: id, p_data: data, p_periodos: periodos, p_motivo: motivo,
   }, ctx.claims);
-  if (!r || r.alterada !== false) await auditar(ctx, 'campanha.turno_desconsiderado', id, v.dados);
-  return res.status(r && r.alterada === false ? 200 : 201).json(dto.camelizar(r || {}).turno || null);
+  const alterada = !r || r.alterada !== false;
+  if (alterada) await auditar(ctx, 'campanha.turno_desconsiderado', id, { data, periodos: (r && r.novos) || periodos, motivo });
+  const turnos = dto.camelizar(r || {}).turnos || [];
+  return res.status(alterada ? 201 : 200).json(legado ? turnos[0] || null : { turnos, novos: (r && r.novos) || [] });
 }, { escrita: true }));
 
 router.delete('/:id/turnos-desconsiderados/:turnoId', ...rota('DELETE /:id/turnos-desconsiderados/:turnoId', 'campanhas.gerir', async (ctx, req, res) => {

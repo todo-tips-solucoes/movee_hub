@@ -353,8 +353,16 @@ describe('validarTurnoDesconsiderado (0134)', () => {
   const ok = { data: '2026-11-20', periodo: ' jantar ', motivo: ' Chuva forte ' };
   test('canoniza período, apara motivo e ignora campos extras', () => {
     assert.deepEqual(dto.validarTurnoDesconsiderado({ ...ok, idEmpresa: 9 }), {
-      ok: true, dados: { data: '2026-11-20', periodo: 'JANTAR', motivo: 'Chuva forte' },
+      ok: true, dados: { data: '2026-11-20', periodos: ['JANTAR'], motivo: 'Chuva forte', legado: true },
     });
+  });
+  test('lote: `periodos` canonizados, sem repetição, legado=false; limites 1..100 / 1..60', () => {
+    const v = (periodos) => dto.validarTurnoDesconsiderado({ data: '2026-11-20', periodos, motivo: 'Chuva' });
+    assert.deepEqual(v([' jantar', 'ALMOCO', 'Jantar']).dados, { data: '2026-11-20', periodos: ['JANTAR', 'ALMOCO'], motivo: 'Chuva', legado: false });
+    for (const ruim of [[], Array.from({ length: 101 }, (_, i) => `T${i}`), ['A', 1], ['x'.repeat(61)], ['  '], 'A', null]) {
+      assert.equal(v(ruim).campo, 'periodo');
+    }
+    assert.equal(v(Array.from({ length: 100 }, (_, i) => `T${i}`)).ok, true);
   });
   test('recusa forma e limites do banco', () => {
     const campo = (o) => { const r = dto.validarTurnoDesconsiderado({ ...ok, ...o }); return r.ok ? null : r.campo; };
